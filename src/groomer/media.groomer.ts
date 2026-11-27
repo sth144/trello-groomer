@@ -1640,12 +1640,32 @@ export const MediaGroomer = function () {
     logger.info("Grooming (Media)");
     logger.info("Syncing Audible library with board");
     const { spawn } = require("child_process");
+    // Audible auth can prompt for a CVF/captcha code on stdin. In a headless
+    // run there is no stdin, so close it (the prompt gets EOF and the script
+    // exits) and cap the run with a kill-timeout. A failed or slow Audible
+    // sync must not block the rest of the groomer (e.g. streaming labels).
+    const AUDIBLE_SYNC_TIMEOUT_MS = 2 * 60 * 1000;
     const subprocess = spawn("python3", ["get_library.py"], {
       cwd: "./py/audible",
+      stdio: ["ignore", "pipe", "pipe"],
     });
     subprocess.stdout.on("data", (data: string) => logger.info(data.toString()));
     subprocess.stderr.on("data", (err: string) => logger.info(err.toString()));
-    await new Promise<void>((res) => subprocess.on("close", () => res()));
+    await new Promise<void>((res) => {
+      const timer = setTimeout(() => {
+        logger.info("Audible sync timed out; skipping and continuing");
+        subprocess.kill("SIGKILL");
+      }, AUDIBLE_SYNC_TIMEOUT_MS);
+      subprocess.on("close", () => {
+        clearTimeout(timer);
+        res();
+      });
+      subprocess.on("error", (e: Error) => {
+        clearTimeout(timer);
+        logger.info(`Audible sync failed: ${String(e)}`);
+        res();
+      });
+    });
 
     const allCardsOnBoard = mediaModel
       .getAllCards()
@@ -1657,31 +1677,36 @@ export const MediaGroomer = function () {
     }
 
     const audibleLibraryOutputPath = join(process.cwd(), "cache", "audible.json");
-    if (existsSync(audibleLibraryOutputPath)) {
-      if ((require as any).cache?.[audibleLibraryOutputPath]) {
-        delete (require as any).cache[audibleLibraryOutputPath];
-      }
-      const audibleLibraryInfo = require(audibleLibraryOutputPath);
-      logger.info("Audible data retrieved");
+    // a stale, partial, or malformed audible.json must not stop the labeling pass
+    try {
+      if (existsSync(audibleLibraryOutputPath)) {
+        if ((require as any).cache?.[audibleLibraryOutputPath]) {
+          delete (require as any).cache[audibleLibraryOutputPath];
+        }
+        const audibleLibraryInfo = require(audibleLibraryOutputPath);
+        logger.info("Audible data retrieved");
 
-      const allCardTitlesOnBoard = mediaModel
-        .getAllCardNames()
-        .map((x) => normalizeTitle(x));
-      const bookLabel = mediaModel.getLabels()["Books"];
-      const inboxListId = mediaModel.lists[MediaBoardLists.inbox].id;
+        const allCardTitlesOnBoard = mediaModel
+          .getAllCardNames()
+          .map((x) => normalizeTitle(x));
+        const bookLabel = mediaModel.getLabels()["Books"];
+        const inboxListId = mediaModel.lists[MediaBoardLists.inbox].id;
 
-      for (const collection of [audibleLibraryInfo.library, audibleLibraryInfo.wishlist]) {
-        for (const item of collection as string[]) {
-          const itemNormalized = normalizeTitle(item);
-          const existsAlready =
-            allCardTitlesOnBoard.includes(itemNormalized) ||
-            allCardTitlesOnBoard.some((title) => title.includes(itemNormalized)) ||
-            allCardTitlesOnBoard.some((title) => itemNormalized.includes(title));
-          if (!existsAlready) {
-            await mediaController.addCard({ name: item, idLabels: bookLabel }, inboxListId);
+        for (const collection of [audibleLibraryInfo.library, audibleLibraryInfo.wishlist]) {
+          for (const item of collection as string[]) {
+            const itemNormalized = normalizeTitle(item);
+            const existsAlready =
+              allCardTitlesOnBoard.includes(itemNormalized) ||
+              allCardTitlesOnBoard.some((title) => title.includes(itemNormalized)) ||
+              allCardTitlesOnBoard.some((title) => itemNormalized.includes(title));
+            if (!existsAlready) {
+              await mediaController.addCard({ name: item, idLabels: bookLabel }, inboxListId);
+            }
           }
         }
       }
+    } catch (e) {
+      logger.info(`Audible import failed; skipping and continuing: ${String(e)}`);
     }
 
     await classifyAndMoveUnlabeledCards();
