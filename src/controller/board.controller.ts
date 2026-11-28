@@ -73,12 +73,15 @@ export class BoardController<T extends BoardModel> {
     idListAsQueryParam = true
   ): Promise<ICard> {
     let url = "/cards";
+    /** send idList exactly once: Trello answers 400 "invalid value for idList" to a repeated param */
     if (idListAsQueryParam) {
       url += `?idList=${toListId}`;
+      delete opts.idList;
+    } else {
+      Object.assign(opts, {
+        idList: toListId,
+      });
     }
-    Object.assign(opts, {
-      idList: toListId,
-    });
     return await this.httpClient.asyncPost(url, opts);
   }
 
