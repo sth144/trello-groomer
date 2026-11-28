@@ -113,6 +113,8 @@ type CacheFile = {
   byTitle: Record<string, CacheEntry>;
   /** genre lookups keyed by `${type}:${normalized title}`; an empty list means "looked up, none found" */
   genres?: Record<string, GenreCacheEntry>;
+  /** list id -> card id: where the next run resumes a list too long to load in one run */
+  cardCursors?: Record<string, string>;
 };
 
 type GoogleBooksCandidate = {
@@ -399,6 +401,23 @@ function readConfig(): SecretsConfig {
   return JSON.parse(readFileSync(CONFIG_PATH, "utf8")) as SecretsConfig;
 }
 
+const MAX_DUPLICATE_DELETES_PER_RUN = 50;
+
+/** ids of cards whose name repeats an older card's; the oldest card of each name is kept */
+export function duplicateCardIds(cards: { id: string; name: string }[]): string[] {
+  const seen = new Set<string>();
+  const duplicates: string[] = [];
+  for (const card of cards.slice().sort((a, b) => a.id.localeCompare(b.id))) {
+    const name = card.name.trim();
+    if (seen.has(name)) {
+      duplicates.push(card.id);
+    } else {
+      seen.add(name);
+    }
+  }
+  return duplicates;
+}
+
 export function loadMediaCache(cachePath: string): CacheFile {
   if (!existsSync(cachePath)) return { version: CACHE_VERSION, byTitle: {} };
   try {
@@ -410,6 +429,7 @@ export function loadMediaCache(cachePath: string): CacheFile {
       version: CACHE_VERSION,
       byTitle: parsed.byTitle || {},
       genres: parsed.genres || {},
+      cardCursors: parsed.cardCursors || {},
     };
   } catch {
     return { version: CACHE_VERSION, byTitle: {} };
@@ -1109,13 +1129,20 @@ export const MediaGroomer = function () {
     logger.info("Building model");
     mediaModel = new MediaBoardModel(boards.media.id);
     logger.info("Initializing controllers");
-    mediaController = new BoardController<MediaBoardModel>(mediaModel, {
-      key: secrets.key,
-      token: secrets.token,
-    });
+    mediaController = new BoardController<MediaBoardModel>(
+      mediaModel,
+      { key: secrets.key, token: secrets.token },
+      loadMediaCache(mediaCachePath()).cardCursors
+    );
     await mediaController.wakeUp();
     await mediaController.ensureLabel("Games", "pink");
   };
+
+  function mediaCachePath(): string {
+    return (
+      config.runtime?.cachePath || join(process.cwd(), "cache", "media_classifier_cache.json")
+    );
+  }
 
   async function spendExternalCallOrThrow() {
     if (externalCallsRemaining <= 0) {
@@ -1660,8 +1687,7 @@ export const MediaGroomer = function () {
   }
 
   async function classifyAndMoveUnlabeledCards() {
-    const cachePath =
-      config.runtime?.cachePath || join(process.cwd(), "cache", "media_classifier_cache.json");
+    const cachePath = mediaCachePath();
     const cache = loadMediaCache(cachePath);
     const minConfidenceToAct = config.runtime?.minConfidenceToAct ?? 0.75;
     const applyLabels = config.runtime?.applyLabels ?? true;
@@ -1963,6 +1989,8 @@ export const MediaGroomer = function () {
       logger.info(`Genre label pass failed: ${String(e)}`);
     }
 
+    /** the cards loaded this run are done; resume each long list on its next page */
+    cache.cardCursors = mediaController.NextCardCursors;
     atomicWriteJson(cachePath, cache);
     await updateUsageCard({ considered, moved, labeled, enriched });
     logger.info(
@@ -2001,18 +2029,18 @@ export const MediaGroomer = function () {
       });
     });
 
-    const allCardsOnBoard = mediaModel
-      .getAllCards()
-      .sort((a, b) => b.name.localeCompare(a.name));
-    for (let i = 0; i < allCardsOnBoard.length - 1; i++) {
-      if (allCardsOnBoard[i].name.trim() === allCardsOnBoard[i + 1].name.trim()) {
-        await mediaController.deleteCardByID(allCardsOnBoard[i].id);
-      }
-    }
-
     const audibleLibraryOutputPath = join(process.cwd(), "cache", "audible.json");
     // a stale, partial, or malformed audible.json must not stop the labeling pass
     try {
+      /**
+       * duplicate checks need every card, not just the page loaded this run; without the
+       *  whole board the Audible import re-adds books it cannot see
+       */
+      const cardIndex = await mediaController.fetchCardIndex();
+      for (const id of duplicateCardIds(cardIndex).slice(0, MAX_DUPLICATE_DELETES_PER_RUN)) {
+        await mediaController.deleteCardByID(id);
+      }
+
       if (existsSync(audibleLibraryOutputPath)) {
         if ((require as any).cache?.[audibleLibraryOutputPath]) {
           delete (require as any).cache[audibleLibraryOutputPath];
@@ -2020,9 +2048,7 @@ export const MediaGroomer = function () {
         const audibleLibraryInfo = require(audibleLibraryOutputPath);
         logger.info("Audible data retrieved");
 
-        const allCardTitlesOnBoard = mediaModel
-          .getAllCardNames()
-          .map((x) => normalizeTitle(x));
+        const allCardTitlesOnBoard = cardIndex.map((card) => normalizeTitle(card.name));
         const bookLabel = mediaModel.getLabels()["Books"];
         const inboxListId = mediaModel.lists[MediaBoardLists.inbox].id;
 
@@ -2035,12 +2061,13 @@ export const MediaGroomer = function () {
               allCardTitlesOnBoard.some((title) => itemNormalized.includes(title));
             if (!existsAlready) {
               await mediaController.addCard({ name: item, idLabels: bookLabel }, inboxListId);
+              allCardTitlesOnBoard.push(itemNormalized);
             }
           }
         }
       }
     } catch (e) {
-      logger.info(`Audible import failed; skipping and continuing: ${String(e)}`);
+      logger.info(`Duplicate cleanup or Audible import failed; skipping and continuing: ${String(e)}`);
     }
 
     await classifyAndMoveUnlabeledCards();

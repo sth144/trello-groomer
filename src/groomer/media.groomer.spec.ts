@@ -3,6 +3,7 @@ import { existsSync, unlinkSync, writeFileSync } from "fs";
 import { join } from "path";
 import {
   loadMediaCache,
+  duplicateCardIds,
   heuristicClassify,
   mediaCacheEntryIsFresh,
   normalizeTitle,
@@ -20,6 +21,7 @@ import {
   typeToListName,
   upsertMediaDescriptionBlock,
 } from "./media.groomer";
+import { nextCardCursor } from "../controller/board.controller";
 
 describe("Media groomer", () => {
   describe("type mappings", () => {
@@ -313,6 +315,26 @@ describe("Media groomer", () => {
       assert.include(result, "bottom notes");
       assert.notInclude(result, "old block");
       assert.include(result, "Type: tv");
+    });
+  });
+
+  describe("paging", () => {
+    it("resumes after the oldest card of a full page and wraps after a short one", () => {
+      const page = [{ id: "c3" }, { id: "c1" }, { id: "c2" }];
+      expect(nextCardCursor(page, 3)).to.equal("c1");
+      expect(nextCardCursor(page, 4)).to.equal(undefined);
+      expect(nextCardCursor([], 3)).to.equal(undefined);
+    });
+
+    it("keeps the oldest card of each name when removing duplicates", () => {
+      expect(
+        duplicateCardIds([
+          { id: "b2", name: "Dune " },
+          { id: "a1", name: "Dune" },
+          { id: "c3", name: "Emma" },
+          { id: "d4", name: "Dune" },
+        ])
+      ).to.deep.equal(["b2", "d4"]);
     });
   });
 

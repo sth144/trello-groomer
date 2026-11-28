@@ -24,6 +24,20 @@ import {
 } from "../lib/object.utils";
 import { join } from "path";
 
+export const CARD_PAGE_SIZE = 200;
+
+/**
+ * the resume point after a page of cards: the oldest card on a full page, or undefined
+ *  when the page was the last one (the next run starts again from the newest card)
+ */
+export function nextCardCursor(
+  cards: { id: string }[],
+  pageSize: number
+): string | undefined {
+  if (!Array.isArray(cards) || cards.length < pageSize) return undefined;
+  return cards.map((card) => card.id).sort()[0];
+}
+
 /********************************************************************************************
  * BoardController exposes public methods which allow updating of Trello board. Enables     *
  *  automation of task dependencies                                                         *
@@ -50,9 +64,21 @@ export class BoardController<T extends BoardModel> {
     return this.httpClient.NumRequests;
   }
 
+  /** where the next run should resume each list that has more cards than one page */
+  private nextCardCursors: Record<string, string> = {};
+  public get NextCardCursors(): Record<string, string> {
+    return this.nextCardCursors;
+  }
+
+  /**
+   * @param cardCursors per-list resume points (list id -> card id) from the previous run.
+   *  Each run loads one page of cards per list; a caller that persists NextCardCursors
+   *  and passes them back works through long lists a page per run.
+   */
   constructor(
     private boardModel: T,
-    private secrets: { key: string; token: string }
+    private secrets: { key: string; token: string },
+    private cardCursors: Record<string, string> = {}
   ) {}
 
   public async wakeUp() {
@@ -1110,6 +1136,43 @@ export class BoardController<T extends BoardModel> {
   }
 
   /**
+   * every open card on the board, names only (one cheap request, not paged)
+   */
+  public async fetchCardIndex(): Promise<
+    { id: string; name: string; idList: string }[]
+  > {
+    const cards = await this.httpClient.asyncGet(
+      `/boards/${this.boardModel.id}/cards?fields=name,idList`
+    );
+    if (!Array.isArray(cards)) {
+      throw new Error("Trello did not return the board's card index");
+    }
+    return cards;
+  }
+
+  /**
+   * load one page of a list's cards, newest first, resuming after the previous run's page
+   */
+  private async fetchCardPage(listId: string): Promise<ICard[]> {
+    const url =
+      `/lists/${listId}/cards` +
+      `?attachments=true` +
+      `&actions=deleteAttachmentFromCard,updateCard` +
+      `&limit=${CARD_PAGE_SIZE}`;
+    const cursor = this.cardCursors[listId];
+    let cards = cursor ? await this.httpClient.asyncGet(`${url}&before=${cursor}`) : null;
+    if (!Array.isArray(cards) || cards.length === 0) {
+      /** no resume point, or nothing left past it: start again from the newest card */
+      cards = await this.httpClient.asyncGet(url);
+    }
+    const next = nextCardCursor(cards, CARD_PAGE_SIZE);
+    if (next) {
+      this.nextCardCursors[listId] = next;
+    }
+    return cards;
+  }
+
+  /**
    * initialize the board model (pull data from Trello)
    */
   private async buildModel(): Promise<void> {
@@ -1141,13 +1204,9 @@ export class BoardController<T extends BoardModel> {
             cards: [],
           });
           /** fetch cards for list */
-          modelListsHandle[listNameToFetch].cards =
-            await this.httpClient.asyncGet(
-              `/lists/${responseList.id}/cards` +
-                `?attachments=true` +
-                `&actions=deleteAttachmentFromCard,updateCard` +
-                `&limit=200`
-            );
+          modelListsHandle[listNameToFetch].cards = await this.fetchCardPage(
+            responseList.id
+          );
         }
       }
     }
