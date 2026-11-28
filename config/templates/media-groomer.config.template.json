@@ -25,6 +25,8 @@
     "applyLabels": true,
     "applyArtwork": true,
     "applyStreamingProviders": true,
+    "applyGenres": true,
+    "maxGenreLookupsPerRun": 50,
     "backfillArtworkAcrossBoard": true,
     "moveLabeledCardsAcrossBoard": true,
     "updateUsageCard": true,

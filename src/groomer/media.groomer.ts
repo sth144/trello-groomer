@@ -56,6 +56,8 @@ export type Classification = {
   artworkUrl?: string;
   metadataUrl?: string;
   externalId?: string;
+  /** normalized genre names from the provider that matched, when it reports any */
+  genres?: string[];
   usage?: OpenAIUsage;
 };
 
@@ -86,6 +88,8 @@ type SecretsConfig = {
     applyLabels?: boolean;
     applyArtwork?: boolean;
     applyStreamingProviders?: boolean;
+    applyGenres?: boolean;
+    maxGenreLookupsPerRun?: number;
     backfillArtworkAcrossBoard?: boolean;
     moveLabeledCardsAcrossBoard?: boolean;
     updateUsageCard?: boolean;
@@ -102,9 +106,13 @@ type CacheEntry = {
   decidedAt: string;
 };
 
+type GenreCacheEntry = { genres: string[]; decidedAt: string };
+
 type CacheFile = {
   version: number;
   byTitle: Record<string, CacheEntry>;
+  /** genre lookups keyed by `${type}:${normalized title}`; an empty list means "looked up, none found" */
+  genres?: Record<string, GenreCacheEntry>;
 };
 
 type GoogleBooksCandidate = {
@@ -133,6 +141,134 @@ const MEDIA_GROOMER_ATTACHMENT_PREFIX = "media-groomer:";
 const DESCRIPTION_START = "<!-- media-groomer:start -->";
 const DESCRIPTION_END = "<!-- media-groomer:end -->";
 const STREAMING_LABEL_PREFIX = "Streaming: ";
+
+const GENRE_LABEL_PREFIX = "Genre: ";
+const GENRE_LABEL_COLOR = "sky";
+const MAX_GENRES_PER_CARD = 2;
+const GENRE_MEDIA_TYPES: MediaType[] = ["movie", "tv", "book", "music"];
+
+/** TMDb movie and TV genre ids, folded into one vocabulary; ids left out get no label */
+const TMDB_GENRES: Record<number, string> = {
+  28: "Action",
+  12: "Adventure",
+  16: "Animation",
+  35: "Comedy",
+  80: "Crime",
+  99: "Documentary",
+  18: "Drama",
+  10751: "Family",
+  14: "Fantasy",
+  36: "History",
+  27: "Horror",
+  10402: "Music",
+  9648: "Mystery",
+  10749: "Romance",
+  878: "Sci-Fi",
+  53: "Thriller",
+  10752: "War",
+  37: "Western",
+  10759: "Action",
+  10762: "Family",
+  10764: "Reality",
+  10765: "Sci-Fi",
+  10766: "Drama",
+  10768: "War",
+};
+
+type GenreRule = [RegExp, string];
+
+/** first matching rule wins, so specific patterns sit above the broad ones */
+const BOOK_GENRE_RULES: GenreRule[] = [
+  [/science fiction/i, "Sci-Fi"],
+  [/fantasy/i, "Fantasy"],
+  [/myster|thriller|detective/i, "Mystery"],
+  [/true crime/i, "True Crime"],
+  [/biograph/i, "Biography"],
+  [/histor/i, "History"],
+  [/business|econom/i, "Business"],
+  [/philosoph/i, "Philosophy"],
+  [/psycholog/i, "Psychology"],
+  [/comput|technolog|engineer/i, "Technology"],
+  [/politic|social science|\blaw\b/i, "Politics"],
+  [/religio|spirit/i, "Religion"],
+  [/self-help/i, "Self-Help"],
+  [/health|medic/i, "Health"],
+  [/poetry/i, "Poetry"],
+  [/comic|graphic/i, "Comics"],
+  [/math/i, "Math"],
+  [/nature|science/i, "Science"],
+  [/fiction/i, "Fiction"],
+  [/cook/i, "Cooking"],
+  [/travel/i, "Travel"],
+  [/humor/i, "Humor"],
+  [/sport/i, "Sports"],
+  [/educat|language/i, "Education"],
+  [/\barts?\b|music|architect|drama/i, "Arts"],
+];
+
+const MUSIC_GENRE_RULES: GenreRule[] = [
+  [/hip.?hop|\brap\b/i, "Hip-Hop"],
+  [/metal/i, "Metal"],
+  [/punk/i, "Punk"],
+  [/jazz/i, "Jazz"],
+  [/blues/i, "Blues"],
+  [/classical|baroque|opera/i, "Classical"],
+  [/electro|techno|house|ambient|synth/i, "Electronic"],
+  [/folk/i, "Folk"],
+  [/country|bluegrass|americana/i, "Country"],
+  [/soul|funk|r&b|rhythm and blues/i, "Soul"],
+  [/reggae|\bska\b/i, "Reggae"],
+  [/soundtrack|score/i, "Soundtrack"],
+  [/indie|alternative/i, "Indie"],
+  [/\bpop\b/i, "Pop"],
+  [/rock/i, "Rock"],
+];
+
+function capGenres(genres: string[]): string[] {
+  return genres.filter((g, i) => g && genres.indexOf(g) === i).slice(0, MAX_GENRES_PER_CARD);
+}
+
+/** map free-form provider genres onto a fixed vocabulary; anything unrecognized is dropped */
+function genresFromRules(raw: string[], rules: GenreRule[]): string[] {
+  return capGenres(
+    raw.map((value) => rules.find(([pattern]) => pattern.test(value))?.[1] || "")
+  );
+}
+
+export function tmdbGenreNames(genreIds: unknown): string[] {
+  const ids = Array.isArray(genreIds) ? genreIds : [];
+  return capGenres(ids.map((id) => TMDB_GENRES[Number(id)] || ""));
+}
+
+export function bookGenreNames(categories: unknown): string[] {
+  const raw = Array.isArray(categories) ? categories.map(String) : [];
+  return genresFromRules(raw, BOOK_GENRE_RULES);
+}
+
+/** MusicBrainz tags are user-voted, so take the most-voted ones first */
+export function musicGenreNames(tags: unknown): string[] {
+  const sorted = (Array.isArray(tags) ? tags.slice() : []).sort(
+    (a: any, b: any) => (b?.count || 0) - (a?.count || 0)
+  );
+  return genresFromRules(
+    sorted.map((tag: any) => String(tag?.name || "")),
+    MUSIC_GENRE_RULES
+  );
+}
+
+/**
+ * a found genre list is kept for good; an empty one is retried after a week, because
+ * a provider outage or rate limit looks the same as "no genres" from here
+ */
+export function genreEntryIsFresh(entry: GenreCacheEntry | undefined, now = Date.now()): boolean {
+  if (!entry) return false;
+  if (entry.genres.length) return true;
+  return now - Date.parse(entry.decidedAt) < 7 * 24 * 60 * 60 * 1000;
+}
+
+export function genreLabelName(genre: string): string {
+  return `${GENRE_LABEL_PREFIX}${genre}`;
+}
 
 const STREAMING_SUMMARY_CARD_NAME = "Available on Streaming";
 /** Trello rejects card descriptions longer than 16384 characters */
@@ -273,6 +409,7 @@ export function loadMediaCache(cachePath: string): CacheFile {
     return {
       version: CACHE_VERSION,
       byTitle: parsed.byTitle || {},
+      genres: parsed.genres || {},
     };
   } catch {
     return { version: CACHE_VERSION, byTitle: {} };
@@ -614,6 +751,7 @@ async function tmdbLookup(
     artworkUrl: posterPath,
     metadataUrl: `https://www.themoviedb.org/${type === "tv" ? "tv" : "movie"}/${match.id}`,
     externalId: String(match.id),
+    genres: tmdbGenreNames(match.genre_ids),
   };
 }
 
@@ -739,6 +877,8 @@ async function googleBooksLookup(
     { method: "GET" },
     { maxRetries: 3, baseDelayMs: 250, jitterMs: 250 }
   );
+  /** a quota or server error must not read as "no such book" to callers that cache the miss */
+  if (!res.ok) throw new Error(`Google Books HTTP ${res.status}`);
   const data = await res.json().catch((): any => null);
   if (!Array.isArray(data?.items) || data.items.length === 0) return null;
 
@@ -768,12 +908,17 @@ async function googleBooksLookup(
       artworkUrl: artwork ? String(artwork).replace(/^http:/, "https:") : undefined,
       metadataUrl: info.infoLink,
       externalId: top.id,
+      genres: bookGenreNames(info.categories),
     },
   };
 }
 
-async function musicBrainzLookup(titleRaw: string): Promise<Classification | null> {
-  if (!isLikelyMusicTitle(titleRaw)) return null;
+/** `knownMusic` skips the title heuristic for cards already labeled as music */
+async function musicBrainzLookup(
+  titleRaw: string,
+  knownMusic = false
+): Promise<Classification | null> {
+  if (!knownMusic && !isLikelyMusicTitle(titleRaw)) return null;
   const url = `https://musicbrainz.org/ws/2/release-group/?query=${encodeURIComponent(lookupTitle(titleRaw))}&fmt=json&limit=5`;
   const res = await fetchWithBackoff(
     url,
@@ -785,11 +930,16 @@ async function musicBrainzLookup(titleRaw: string): Promise<Classification | nul
     },
     { maxRetries: 3, baseDelayMs: 1000, jitterMs: 250 }
   );
-  if (!res.ok) return null;
+  if (!res.ok) {
+    if (knownMusic) throw new Error(`MusicBrainz HTTP ${res.status}`);
+    return null;
+  }
   const data = await res.json().catch((): any => null);
   const groups = Array.isArray(data?.["release-groups"]) ? data["release-groups"] : [];
   const normalized = normalizeForCompare(titleRaw);
-  const match = groups.find((g: any) => normalizeForCompare(g.title || "") === normalized) || groups[0];
+  const exact = groups.filter((g: any) => normalizeForCompare(g.title || "") === normalized);
+  /** several artists share a title; an album is the likelier thing to be on a media board */
+  const match = exact.find((g: any) => g["primary-type"] === "Album") || exact[0] || groups[0];
   if (!match?.id) return null;
   return {
     type: "music",
@@ -801,6 +951,7 @@ async function musicBrainzLookup(titleRaw: string): Promise<Classification | nul
     artworkUrl: `https://coverartarchive.org/release-group/${match.id}/front-500`,
     metadataUrl: `https://musicbrainz.org/release-group/${match.id}`,
     externalId: match.id,
+    genres: musicGenreNames(match.tags),
   };
 }
 
@@ -1399,6 +1550,77 @@ export const MediaGroomer = function () {
     await mediaController.addCard({ name: cardName, desc }, targetListId);
   }
 
+  /**
+   * one provider call for the genres of an already-typed card. Returns null when the
+   * provider is unavailable or errors (retry on a later run), [] when it has nothing.
+   */
+  async function lookupGenres(title: string, type: MediaType): Promise<string[] | null> {
+    const delay = config.runtime?.minDelayMsBetweenExternalCalls ?? 250;
+    const since = Date.now() - lastExternalCallAt;
+    if (since < delay) await sleep(delay - since);
+    lastExternalCallAt = Date.now();
+    try {
+      if (type === "book") {
+        const book = await googleBooksLookup(title, config.googleBooks?.apiKey);
+        return book?.strongMatch ? book.classification.genres || [] : [];
+      }
+      if (type === "music") {
+        const music = await musicBrainzLookup(title, true);
+        return music && music.confidence > 0.8 ? music.genres || [] : [];
+      }
+      if (!providerAvailable("tmdb", config.tmdb?.apiKey)) return null;
+      return (await tmdbLookup(title, type, config))?.genres || [];
+    } catch (e) {
+      const provider = type === "book" ? "google_books" : type === "music" ? "musicbrainz" : "tmdb";
+      handleProviderError(e, provider, title);
+      return null;
+    }
+  }
+
+  async function syncGenreLabels(card: ICard, genres: string[]): Promise<number> {
+    let added = 0;
+    for (const genre of genres) {
+      const id = await mediaController.ensureLabel(genreLabelName(genre), GENRE_LABEL_COLOR);
+      if (!card.idLabels.includes(id)) {
+        await mediaController.addLabelToCard(card.id, id);
+        card.idLabels.push(id);
+        added++;
+      }
+    }
+    return added;
+  }
+
+  /**
+   * label every typed card with its genres. Lookups are cached per title, and
+   * capped per run on their own budget so the backfill is not starved by (and
+   * does not starve) classification and artwork lookups.
+   */
+  async function applyGenreLabels(cards: ICard[], cache: CacheFile): Promise<number> {
+    if (config.runtime?.applyLabels === false || config.runtime?.applyGenres === false) return 0;
+    const maxLookups = config.runtime?.maxGenreLookupsPerRun ?? 50;
+    const genreCache = (cache.genres = cache.genres || {});
+    let lookups = 0;
+    let added = 0;
+    for (const card of cards) {
+      const type = primaryTypeFromLabels(mediaTypesFromCardLabels(card));
+      if (!type || !GENRE_MEDIA_TYPES.includes(type)) continue;
+      const key = `${type}:${normalizeTitle(card.name)}`;
+      if (!genreEntryIsFresh(genreCache[key]) && lookups < maxLookups) {
+        lookups++;
+        const genres = await lookupGenres(card.name, type);
+        if (genres) genreCache[key] = { genres, decidedAt: new Date().toISOString() };
+      }
+      if (!genreCache[key]?.genres.length) continue;
+      try {
+        added += await syncGenreLabels(card, genreCache[key].genres);
+      } catch (e) {
+        logger.info(`Failed to apply genre labels to "${card.name}": ${String(e)}`);
+      }
+    }
+    logger.info(`Genre labels: lookups=${lookups}, added=${added}`);
+    return added;
+  }
+
   /** keep a card in the Pinned list that groups watchable titles by streaming service */
   async function updateStreamingSummaryCard() {
     if (config.runtime?.applyStreamingProviders === false) return;
@@ -1733,6 +1955,12 @@ export const MediaGroomer = function () {
       } catch (e) {
         logger.info(`Failed to update "${card.name}": ${String(e)}`);
       }
+    }
+
+    try {
+      labeled += await applyGenreLabels(cards, cache);
+    } catch (e) {
+      logger.info(`Genre label pass failed: ${String(e)}`);
     }
 
     atomicWriteJson(cachePath, cache);

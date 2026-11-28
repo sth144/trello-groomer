@@ -10,6 +10,10 @@ import {
   shouldMoveNewlyClassifiedCard,
   streamingLabelName,
   canonicalStreamingService,
+  tmdbGenreNames,
+  bookGenreNames,
+  musicGenreNames,
+  genreEntryIsFresh,
   buildStreamingSummary,
   streamingProvidersFromDescription,
   typeToLabelName,
@@ -209,6 +213,40 @@ describe("Media groomer", () => {
       );
       expect(description).to.contain("Streaming: Paramount+, Netflix\n");
       expect(streamingProvidersFromDescription(description)).to.deep.equal(["Paramount+", "Netflix"]);
+    });
+
+    it("maps provider genres onto a fixed vocabulary, capped at two", () => {
+      expect(tmdbGenreNames([18, 80, 53])).to.deep.equal(["Drama", "Crime"]);
+      expect(tmdbGenreNames([10759, 28, 10765])).to.deep.equal(["Action", "Sci-Fi"]);
+      expect(tmdbGenreNames([10770, 999])).to.deep.equal([]);
+      expect(tmdbGenreNames(undefined)).to.deep.equal([]);
+
+      expect(bookGenreNames(["Biography & Autobiography"])).to.deep.equal(["Biography"]);
+      expect(bookGenreNames(["Political Science", "Fiction / Science Fiction"])).to.deep.equal([
+        "Politics",
+        "Sci-Fi",
+      ]);
+      expect(bookGenreNames(["Juvenile Fiction"])).to.deep.equal(["Fiction"]);
+      expect(bookGenreNames(["Language Arts & Disciplines"])).to.deep.equal(["Education"]);
+      expect(bookGenreNames(["Antiques & Collectibles"])).to.deep.equal([]);
+
+      expect(
+        musicGenreNames([
+          { name: "seen live", count: 9 },
+          { name: "alternative rock", count: 5 },
+          { name: "hip hop", count: 7 },
+          { name: "rock", count: 1 },
+        ])
+      ).to.deep.equal(["Hip-Hop", "Indie"]);
+    });
+
+    it("keeps found genres but retries an empty genre lookup after a week", () => {
+      const now = Date.parse("2026-11-28T00:00:00Z");
+      const old = "2026-11-01T00:00:00Z";
+      expect(genreEntryIsFresh(undefined, now)).to.equal(false);
+      expect(genreEntryIsFresh({ genres: ["Drama"], decidedAt: old }, now)).to.equal(true);
+      expect(genreEntryIsFresh({ genres: [], decidedAt: old }, now)).to.equal(false);
+      expect(genreEntryIsFresh({ genres: [], decidedAt: "2026-11-25T00:00:00Z" }, now)).to.equal(true);
     });
 
     it("groups titles by streaming service for the pinned summary card", () => {
