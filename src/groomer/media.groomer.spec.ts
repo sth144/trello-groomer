@@ -9,6 +9,8 @@ import {
   shouldFetchArtworkForLabeledCard,
   shouldMoveNewlyClassifiedCard,
   streamingLabelName,
+  canonicalStreamingService,
+  buildStreamingSummary,
   streamingProvidersFromDescription,
   typeToLabelName,
   typeToListName,
@@ -181,6 +183,47 @@ describe("Media groomer", () => {
             { streamingProviders: ["Max"] })
         )
       ).to.deep.equal([]);
+    });
+
+    it("collapses provider variants into the parent streaming service", () => {
+      const cases: Record<string, string> = {
+        "Paramount Plus Essential": "Paramount+",
+        "Paramount Plus Apple TV Channel ": "Paramount+",
+        "Paramount+ Roku Premium Channel": "Paramount+",
+        "AMC+ Amazon Channel": "AMC+",
+        AMC: "AMC",
+        "Netflix Standard with Ads": "Netflix",
+        "Amazon Prime Video with Ads": "Amazon Prime Video",
+        "Peacock Premium Plus": "Peacock",
+        "Apple TV Plus Amazon Channel": "Apple TV+",
+        "The Roku Channel": "The Roku Channel",
+        "Criterion Channel": "Criterion Channel",
+      };
+      for (const raw of Object.keys(cases)) {
+        expect(canonicalStreamingService(raw)).to.equal(cases[raw]);
+      }
+      const description = upsertMediaDescriptionBlock(
+        "",
+        { type: "tv", confidence: 0.93, source: "tmdb" },
+        { streamingProviders: ["Paramount Plus Essential", "Paramount+ Amazon Channel", "Netflix"] }
+      );
+      expect(description).to.contain("Streaming: Paramount+, Netflix\n");
+      expect(streamingProvidersFromDescription(description)).to.deep.equal(["Paramount+", "Netflix"]);
+    });
+
+    it("groups titles by streaming service for the pinned summary card", () => {
+      const summary = buildStreamingSummary([
+        { title: "Zodiac", url: "https://trello.com/c/z", providers: ["Netflix", "Paramount Plus Essential"] },
+        { title: "Alien", providers: ["Netflix Standard with Ads"] },
+      ]);
+      expect(summary).to.equal(
+        [
+          "# Available on streaming",
+          "## Netflix\n- [Zodiac](https://trello.com/c/z)\n- Alien",
+          "## Paramount+\n- [Zodiac](https://trello.com/c/z)",
+        ].join("\n\n")
+      );
+      expect(buildStreamingSummary([])).to.contain("Nothing in the backlog");
     });
 
     it("appends a managed metadata block without removing manual text", () => {

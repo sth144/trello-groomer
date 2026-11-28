@@ -725,6 +725,39 @@ export class BoardController<T extends BoardModel> {
     return label.id;
   }
 
+  /** delete a label from the board, which also removes it from every card */
+  public async deleteLabel(labelName: string): Promise<void> {
+    const labels = { ...this.boardModel.getLabels() };
+    const labelId = labels[labelName];
+    if (!labelId) return;
+    await this.httpClient.asyncDelete(`/labels/${labelId}`);
+    delete labels[labelName];
+    this.boardModel.Labels = labels;
+    const colors = { ...this.boardModel.getLabelColors() };
+    delete colors[labelName];
+    this.boardModel.LabelColors = colors;
+  }
+
+  /** return the model list under `modelKey`, creating it at the left of the board if missing */
+  public async ensureList(modelKey: string, listName: string): Promise<List> {
+    const lists = this.boardModel.getLists() as Record<string, List>;
+    if (lists[modelKey]?.id) return lists[modelKey];
+
+    const created = await this.httpClient.asyncPost(
+      `/boards/${this.boardModel.id}/lists?name=${encodeURIComponent(listName)}&pos=top`,
+      {}
+    );
+    if (!created?.id) {
+      throw new Error(`Failed to create Trello list ${listName}`);
+    }
+    lists[modelKey] = Object.assign(lists[modelKey] || new List(), {
+      id: created.id,
+      name: created.name,
+      cards: [],
+    });
+    return lists[modelKey];
+  }
+
   public async autoLinkRelatedCards(ignorePatterns: string[]): Promise<void> {
     const allCards = this.boardModel.getAllCards();
 

@@ -24,6 +24,7 @@ enum MediaBoardLists {
   in_progress = "progress",
   done = "done",
   backburner = "backburner",
+  pinned = "pinned",
 }
 
 export type MediaType =
@@ -133,8 +134,55 @@ const DESCRIPTION_START = "<!-- media-groomer:start -->";
 const DESCRIPTION_END = "<!-- media-groomer:end -->";
 const STREAMING_LABEL_PREFIX = "Streaming: ";
 
+const STREAMING_SUMMARY_CARD_NAME = "Available on Streaming";
+/** Trello rejects card descriptions longer than 16384 characters */
+const TRELLO_DESCRIPTION_LIMIT = 16000;
+
 export function streamingLabelName(provider: string): string {
   return `${STREAMING_LABEL_PREFIX}${provider.trim()}`;
+}
+
+/**
+ * collapse a TMDb provider variant (reseller channel, ad tier, plan tier) into its
+ * parent service, e.g. "Paramount+ Roku Premium Channel" -> "Paramount+"
+ */
+export function canonicalStreamingService(provider: string): string {
+  return provider
+    .trim()
+    .replace(/\s+(Amazon|Apple TV|Roku Premium)\s+Channel$/i, "")
+    .replace(/\s+((Standard|Basic)\s+)?with Ads$/i, "")
+    .replace(/\s+(Premium Plus|Premium|Essential)$/i, "")
+    .replace(/\s+Plus$/i, "+")
+    .trim();
+}
+
+export function canonicalStreamingProviders(providers: string[]): string[] {
+  const canonical = providers.map(canonicalStreamingService).filter(Boolean);
+  return canonical.filter((p, i) => canonical.indexOf(p) === i);
+}
+
+export type StreamingSummaryItem = { title: string; url?: string; providers: string[] };
+
+/** markdown listing the given titles under a heading per streaming service */
+export function buildStreamingSummary(
+  items: StreamingSummaryItem[],
+  withLinks = true
+): string {
+  const byService: Record<string, string[]> = {};
+  for (const item of items) {
+    const line = withLinks && item.url ? `- [${item.title}](${item.url})` : `- ${item.title}`;
+    for (const service of canonicalStreamingProviders(item.providers)) {
+      (byService[service] = byService[service] || []).push(line);
+    }
+  }
+  const services = Object.keys(byService).sort((a, b) => a.localeCompare(b));
+  if (!services.length) {
+    return "# Available on streaming\n\nNothing in the backlog is on a streaming service right now.";
+  }
+  const sections = services.map(
+    (service) => `## ${service}\n${byService[service].sort((a, b) => a.localeCompare(b)).join("\n")}`
+  );
+  return ["# Available on streaming"].concat(sections).join("\n\n");
 }
 
 export function streamingProvidersFromDescription(description: string): string[] {
@@ -144,7 +192,7 @@ export function streamingProvidersFromDescription(description: string): string[]
   const block = description.slice(start + DESCRIPTION_START.length, end);
   if (!/^Type: (movie|tv)$/m.test(block)) return [];
   const line = block.match(/^Streaming: (.+)$/m);
-  return line ? line[1].split(", ").map((name) => name.trim()).filter(Boolean) : [];
+  return line ? canonicalStreamingProviders(line[1].split(", ")) : [];
 }
 const EXTERNAL_BUDGET_EXHAUSTED = "External API budget exhausted";
 const INVALID_API_KEY_PREFIX = "INVALID_API_KEY:";
@@ -393,8 +441,9 @@ export function upsertMediaDescriptionBlock(
   if (classification.year) lines.push(`Year: ${classification.year}`);
   if (classification.evidence) lines.push(`Evidence: ${classification.evidence}`);
   if (enrichment.metadataUrl) lines.push(`Source: ${enrichment.metadataUrl}`);
-  if (enrichment.streamingProviders?.length) {
-    lines.push(`Streaming: ${enrichment.streamingProviders.join(", ")}`);
+  const streamingProviders = canonicalStreamingProviders(enrichment.streamingProviders || []);
+  if (streamingProviders.length) {
+    lines.push(`Streaming: ${streamingProviders.join(", ")}`);
   }
   lines.push(DESCRIPTION_END);
 
@@ -591,7 +640,7 @@ async function tmdbStreamingProviders(
     .concat(regionInfo?.free || [])
     .map((p) => String(p.provider_name || ""))
     .filter(Boolean);
-  return providers.filter((p, i) => providers.indexOf(p) === i).slice(0, 12);
+  return canonicalStreamingProviders(providers).slice(0, 12);
 }
 
 async function omdbLookup(titleRaw: string, apiKey: string): Promise<Classification | null> {
@@ -867,6 +916,7 @@ export class MediaBoardModel extends BoardModel {
     [MediaBoardLists.in_progress]: new List(),
     [MediaBoardLists.done]: new List(),
     [MediaBoardLists.backburner]: new List(),
+    [MediaBoardLists.pinned]: new List(),
   };
 
   constructor(id: string) {
@@ -1349,6 +1399,38 @@ export const MediaGroomer = function () {
     await mediaController.addCard({ name: cardName, desc }, targetListId);
   }
 
+  /** keep a card in the Pinned list that groups watchable titles by streaming service */
+  async function updateStreamingSummaryCard() {
+    if (config.runtime?.applyStreamingProviders === false) return;
+
+    const pinnedList = await mediaController.ensureList(MediaBoardLists.pinned, "Pinned");
+    const excludedListIds = [
+      mediaModel.lists[MediaBoardLists.done]?.id,
+      mediaModel.lists[MediaBoardLists.backburner]?.id,
+      pinnedList.id,
+    ];
+    const items = mediaModel
+      .getAllCards()
+      .filter((card) => !excludedListIds.includes(card.idList))
+      .map((card) => ({
+        title: card.name,
+        url: card.shortUrl,
+        providers: streamingProvidersFromDescription(card.desc || ""),
+      }))
+      .filter((item) => item.providers.length);
+
+    let desc = buildStreamingSummary(items);
+    if (desc.length > TRELLO_DESCRIPTION_LIMIT) desc = buildStreamingSummary(items, false);
+    desc = desc.slice(0, TRELLO_DESCRIPTION_LIMIT);
+
+    const existing = pinnedList.cards.find((card) => card.name === STREAMING_SUMMARY_CARD_NAME);
+    if (!existing) {
+      await mediaController.addCard({ name: STREAMING_SUMMARY_CARD_NAME, desc }, pinnedList.id);
+    } else if (existing.desc !== desc) {
+      await mediaController.updateCardDescription(existing.id, desc);
+    }
+  }
+
   async function classifyAndMoveUnlabeledCards() {
     const cachePath =
       config.runtime?.cachePath || join(process.cwd(), "cache", "media_classifier_cache.json");
@@ -1428,7 +1510,7 @@ export const MediaGroomer = function () {
       providers: string[],
       removeStale: boolean
     ): Promise<number> {
-      const desiredNames = Array.from(new Set(providers.map(streamingLabelName)));
+      const desiredNames = canonicalStreamingProviders(providers).map(streamingLabelName);
       const desiredIds: string[] = [];
       for (const name of desiredNames) {
         desiredIds.push(await mediaController.ensureLabel(name, "blue"));
@@ -1456,7 +1538,25 @@ export const MediaGroomer = function () {
       return added;
     }
 
+    /** delete board labels for provider variants; the backfill below re-adds the parent service */
+    async function removeVariantStreamingLabels() {
+      for (const [name, id] of Object.entries(mediaModel.getLabels())) {
+        if (!name.startsWith(STREAMING_LABEL_PREFIX)) continue;
+        const provider = name.slice(STREAMING_LABEL_PREFIX.length);
+        if (streamingLabelName(canonicalStreamingService(provider)) === name) continue;
+        await mediaController.deleteLabel(name);
+        for (const card of cards) {
+          card.idLabels = card.idLabels.filter((existingId) => existingId !== id);
+        }
+      }
+    }
+
     if (applyLabels && config.runtime?.applyStreamingProviders !== false) {
+      try {
+        await removeVariantStreamingLabels();
+      } catch (e) {
+        logger.info(`Failed to remove streaming variant labels: ${String(e)}`);
+      }
       for (const card of cards) {
         const existingProviders = streamingProvidersFromDescription(card.desc || "");
         if (existingProviders.length) {
@@ -1710,6 +1810,12 @@ export const MediaGroomer = function () {
     }
 
     await classifyAndMoveUnlabeledCards();
+
+    try {
+      await updateStreamingSummaryCard();
+    } catch (e) {
+      logger.info(`Failed to update the streaming summary card: ${String(e)}`);
+    }
 
     /** cache the board model so the read API can serve the media board too */
     mediaController.dump("media");
