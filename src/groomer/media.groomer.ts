@@ -1425,7 +1425,13 @@ export const MediaGroomer = function () {
 
     const existing = pinnedList.cards.find((card) => card.name === STREAMING_SUMMARY_CARD_NAME);
     if (!existing) {
-      await mediaController.addCard({ name: STREAMING_SUMMARY_CARD_NAME, desc }, pinnedList.id);
+      /** addCard sends its fields in the URL, which is too short for this description */
+      const created = await mediaController.addCard(
+        { name: STREAMING_SUMMARY_CARD_NAME },
+        pinnedList.id
+      );
+      if (!created?.id) throw new Error("Trello did not return the new summary card");
+      await mediaController.updateCardDescription(created.id, desc);
     } else if (existing.desc !== desc) {
       await mediaController.updateCardDescription(existing.id, desc);
     }

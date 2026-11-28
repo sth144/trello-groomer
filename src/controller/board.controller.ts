@@ -689,9 +689,8 @@ export class BoardController<T extends BoardModel> {
     cardId: string,
     description: string
   ): Promise<void> {
-    await this.httpClient.asyncPut(
-      `/cards/${cardId}?desc=${encodeURIComponent(description)}`
-    );
+    /** in the body, not the query string: Trello rejects the request once the URL gets long */
+    await this.httpClient.asyncPut(`/cards/${cardId}`, { desc: description });
   }
 
   public async ensureLabel(
