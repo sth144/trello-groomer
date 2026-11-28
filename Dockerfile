@@ -2,7 +2,8 @@
 FROM python:3.12 AS base
 
 WORKDIR /usr/src/app
-COPY . .
+# only requirements.txt here: copying the whole source this early invalidated the
+# apt/pip/node layers below on every commit, so they could never be cached
 COPY requirements.txt .
 
 RUN apt-get update && apt-get install -y \
@@ -29,6 +30,7 @@ RUN curl -sL https://deb.nodesource.com/setup_18.x | bash - \
 # ---------- Stage 2: Build ----------
 FROM base AS build
 
+COPY . .
 RUN npm install
 RUN npx tsc -p .
 
