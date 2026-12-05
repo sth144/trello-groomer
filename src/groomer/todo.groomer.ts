@@ -17,6 +17,7 @@ import { processSprintListItems } from "./todo/sprint-items";
 import { processTaskAggregatorItems } from "./todo/task-aggregator";
 import { processResearchTasks } from "./todo/research-tasks"; // Add this import
 import { processBeautification } from "./todo/beautify";
+import { processRepeatCards } from "./todo/repeat-cards";
 import { DateRegexes, getMonthNumFromAbbrev } from "../lib/date.utils";
 import { parseAutoDueConfig } from "../lib/parse.utils";
 import { join } from "path";
@@ -438,6 +439,10 @@ export const ToDoGroomer = function () {
     logger.info("Processing generic task aggregator items");
 
     await processTaskAggregatorItems(todoController);
+
+    logger.info("Processing repeat cards");
+
+    await processRepeatCards(todoController);
 
     logger.info("Pruning repeat-labeled cards from history lists");
 

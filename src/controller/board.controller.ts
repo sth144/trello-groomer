@@ -1139,15 +1139,41 @@ export class BoardController<T extends BoardModel> {
    * every open card on the board, names only (one cheap request, not paged)
    */
   public async fetchCardIndex(): Promise<
-    { id: string; name: string; idList: string }[]
+    { id: string; name: string; idList: string; due: string | null }[]
   > {
     const cards = await this.httpClient.asyncGet(
-      `/boards/${this.boardModel.id}/cards?fields=name,idList`
+      `/boards/${this.boardModel.id}/cards?fields=name,idList,due`
     );
     if (!Array.isArray(cards)) {
       throw new Error("Trello did not return the board's card index");
     }
     return cards;
+  }
+
+  /**
+   * all cards of a list that is not part of the board model, with power-up data,
+   *  or null when the board has no list with that name
+   */
+  public async fetchCardsInListNamed(
+    listName: string
+  ): Promise<{ id: string; cards: any[] } | null> {
+    const list = this.allListsOnBoard.find((x) => x.name === listName);
+    if (!list) return null;
+    const cards = await this.httpClient.asyncGet(
+      `/lists/${list.id}/cards?fields=name,due,recurrenceRule&pluginData=true`
+    );
+    if (!Array.isArray(cards)) {
+      throw new Error(`Trello did not return the cards of list ${listName}`);
+    }
+    return { id: list.id, cards };
+  }
+
+  /** update fields of a card, sent as a JSON body */
+  public async updateCard(
+    cardId: string,
+    fields: Record<string, unknown>
+  ): Promise<void> {
+    await this.httpClient.asyncPut(`/cards/${cardId}`, fields);
   }
 
   /**
