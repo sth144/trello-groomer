@@ -15,7 +15,8 @@
     "test": "mocha --exit --require ts-node/register src/**/*.spec.ts",
     "deploy": "bash ./deploy.sh",
     "lint": "eslint . --ext .ts",
-    "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md}\""
+    "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md}\"",
+    "metrics:backfill": "node dist/metrics/backfill.js"
   },
   "author": "",
   "license": "ISC",

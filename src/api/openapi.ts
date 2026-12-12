@@ -183,7 +183,8 @@ export const openApiDocument = {
                     status: { type: "string", example: "ok" },
                     uptimeSeconds: {
                       type: "integer",
-                      description: "omitted, with everything below, when not signed in",
+                      description:
+                        "omitted, with everything below, when not signed in",
                     },
                     trelloRequests: {
                       type: "integer",
@@ -355,6 +356,55 @@ export const openApiDocument = {
             description: "No snapshot on disk yet",
             content: { "application/json": { schema: errorSchema } },
           },
+        },
+      },
+    },
+    "/api/metrics/checklist-completions": {
+      get: {
+        tags: ["metrics"],
+        summary:
+          "Distinct checklist items completed by the token owner in a year",
+        description:
+          "Counts each item once per America/Chicago calendar year across configured boards. " +
+          "Historical backfill runs in the background; `backfillComplete` indicates whether the " +
+          "count includes all available Trello history. Protected by the same session or API key as other reads.",
+        parameters: [
+          {
+            name: "year",
+            in: "query",
+            required: false,
+            schema: { type: "integer", minimum: 1970 },
+            description: "Defaults to the current year in America/Chicago.",
+          },
+        ],
+        responses: {
+          "200": {
+            description: "Yearly count and backfill status",
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    year: { type: "integer" },
+                    timeZone: { type: "string" },
+                    count: { type: "integer" },
+                    boards: {
+                      type: "object",
+                      additionalProperties: { type: "integer" },
+                    },
+                    backfillComplete: { type: "boolean" },
+                    lastSync: {
+                      type: "string",
+                      format: "date-time",
+                      nullable: true,
+                    },
+                  },
+                },
+              },
+            },
+          },
+          "400": { description: "Invalid year" },
+          "503": { description: "Metrics collection has not started" },
         },
       },
     },

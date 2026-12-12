@@ -3,7 +3,10 @@ import { writeFileSync } from "fs";
 import { logger } from "../lib/logger";
 import { createApiServer } from "./server";
 import { AuthConfigError, loadAuthConfig } from "./auth";
+import { MetricStore } from "../metrics/store";
+import { collectConfiguredBoards } from "../metrics/collector";
 const secrets = require("../../config/key.json");
+const boards = require("../../config/boards.json");
 
 /*************************************************************************************************
  * Entry point for the read/write API. Runs as its own process: it only reads the snapshot files   *
@@ -53,6 +56,7 @@ const app = createApiServer({
   clientDir: join(process.cwd(), "client/dist/client/browser"),
   secrets,
   viewsBoard: process.env.VIEWS_BOARD || "todo",
+  metricsBoards: Object.keys(boards).filter((name) => !!boards[name]?.id),
   auth,
 });
 
@@ -61,3 +65,21 @@ app.listen(PORT, () => {
   logger.info(`  docs      http://localhost:${PORT}/api/docs`);
   logger.info(`  views     http://localhost:${PORT}/api/views`);
 });
+
+const metricStore = new MetricStore(join(process.cwd(), "cache", "metrics"));
+let collecting = false;
+async function collectMetrics(): Promise<void> {
+  if (collecting) return;
+  collecting = true;
+  try {
+    await collectConfiguredBoards(metricStore, secrets, boards, 20, (message) =>
+      logger.info(`Metrics ${message}`)
+    );
+  } catch (error) {
+    logger.error(`Metrics collection failed: ${error}`);
+  } finally {
+    collecting = false;
+  }
+}
+setTimeout(collectMetrics, 1000);
+setInterval(collectMetrics, 5 * 60 * 1000);

@@ -27,6 +27,11 @@ npm run start-client-dev  # ng serve on :4200, proxying /api to :4500
 - **One call for all three checklists**: `GET /api/views` resolves the current Sprint,
   Groceries & Errands and Research Tasks cards and returns their checklists
 - **Raw board data**: `/api/boards/:board/{lists,cards,cards/:cardId,stats}`
+- **Yearly checklist completions**: `GET /api/metrics/checklist-completions?year=2026` returns
+  `{ year, timeZone, count, boards, backfillComplete, lastSync }` for the Trello account that owns
+  the configured token. The `count` is distinct checklist item IDs checked during that year across
+  all configured boards, using the `America/Chicago` calendar. Rechecking the same item in the same
+  year does not increase it. An item checked in another year counts in that year as well.
 - **Writes**: `PUT /api/cards/:cardId/checkItem/:checkItemId` and the `/api/checklists/...`
   endpoints relay straight to Trello, which stays the source of truth
 
@@ -37,6 +42,13 @@ Two things worth knowing about freshness:
 - `POST /api/refresh/:board` rebuilds a board from Trello on demand for hosts where no groomer
   runs. It issues GETs only — no grooming side effects — and takes tens of seconds, so it is never
   triggered on a read.
+
+The API collects checklist state actions from Trello every five minutes and backfills older actions
+in the background. It stores compressed action pages and resumable cursors in the shared persistent
+`cache/metrics/` volume; API reads never call Trello. While `backfillComplete` is false, the yearly
+count is provisional. To finish the historical scan promptly on a host with the same config and
+cache volume, run `npm run metrics:backfill` after building. Use the existing `X-API-Key` option for
+an iOS badge or shortcut so it can read this protected endpoint without a browser session.
 
 Writes are replayed on top of subsequent snapshot reads until a newer snapshot absorbs them, so a
 ticked box does not spring back on the next poll.

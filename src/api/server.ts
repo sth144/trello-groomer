@@ -10,6 +10,7 @@ import { openApiDocument } from "./openapi";
 import { BoardRefreshError, BoardRefresher } from "./refresh";
 import { AuthConfig, createAuth } from "./auth";
 import { AUTH_RATE_LIMIT, createRateLimitMiddleware } from "./rate.limit";
+import { MetricStore, METRICS_TIME_ZONE } from "../metrics/store";
 
 /*************************************************************************************************
  * Express app exposing the groomer's cached board state, plus write-through endpoints for check    *
@@ -43,6 +44,7 @@ export interface ApiServerOptions {
   secrets: { key: string; token: string };
   /** the board whose snapshot backs /api/views */
   viewsBoard?: string;
+  metricsBoards?: string[];
   /**
    * Trello OAuth settings. Omit only for local development against a board you do not mind
    *  exposing — without it nothing is gated.
@@ -58,8 +60,10 @@ const DEV_CLIENT_ORIGINS = ["http://localhost:4200", "http://127.0.0.1:4200"];
 
 export function createApiServer(options: ApiServerOptions) {
   const cacheDir = options.cacheDir || join(process.cwd(), "cache");
-  const clientDir = options.clientDir || join(process.cwd(), "client/dist/client/browser");
+  const clientDir =
+    options.clientDir || join(process.cwd(), "client/dist/client/browser");
   const viewsBoard = options.viewsBoard || "todo";
+  const metricsStore = new MetricStore(join(cacheDir, "metrics"));
 
   const store = new SnapshotStore(cacheDir);
   const overlay = new WriteOverlay();
@@ -320,6 +324,43 @@ export function createApiServer(options: ApiServerOptions) {
     if (snapshot === undefined) return;
     res.json(snapshot.getStats());
   });
+
+  /************************************* metrics *************************************/
+
+  app.get(
+    "/api/metrics/checklist-completions",
+    (req: ApiRequest, res: ApiResponse) => {
+      const currentYear = Number(
+        new Intl.DateTimeFormat("en-US", {
+          year: "numeric",
+          timeZone: METRICS_TIME_ZONE,
+        }).format(new Date())
+      );
+      const year =
+        req.query.year === undefined ? currentYear : Number(req.query.year);
+      if (!Number.isInteger(year) || year < 1970 || year > currentYear + 1) {
+        res.status(400).json({
+          error: "year must be a calendar year from 1970 through next year",
+        });
+        return;
+      }
+      const ownerId = metricsStore.getOwnerId();
+      if (!ownerId) {
+        res
+          .status(503)
+          .json({ error: "Metrics collection has not started yet" });
+        return;
+      }
+      try {
+        res.json(
+          metricsStore.summary(year, ownerId, options.metricsBoards || [])
+        );
+      } catch (error) {
+        logger.error(`Failed to read metrics: ${error}`);
+        res.status(500).json({ error: "Could not read metrics" });
+      }
+    }
+  );
 
   /************************************* refresh *************************************/
 
