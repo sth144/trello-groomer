@@ -7,28 +7,40 @@ import {
   inject,
   signal,
   viewChild,
-} from '@angular/core';
+} from "@angular/core";
 import {
   CheckItemState,
+  ChecklistCompletionMetric,
   ChecklistsService,
   Identity,
   View,
   ViewCheckItem,
-} from './checklists.service';
+} from "./checklists.service";
 
 const REFRESH_MS = 60_000;
-const LOGIN_URL = '/auth/trello';
+const LOGIN_URL = "/auth/trello";
 
 @Component({
-  selector: 'app-root',
+  selector: "app-root",
   imports: [],
-  templateUrl: './app.component.html',
-  styleUrl: './app.component.css',
+  templateUrl: "./app.component.html",
+  styleUrl: "./app.component.css",
 })
 export class AppComponent implements OnDestroy {
   private api = inject(ChecklistsService);
+  readonly currentYear = Number(
+    new Intl.DateTimeFormat("en-US", {
+      year: "numeric",
+      timeZone: "America/Chicago",
+    }).format(new Date())
+  );
 
   views = signal<View[]>([]);
+  page = signal<"lists" | "metrics">("lists");
+  selectedYear = signal(this.currentYear);
+  metric = signal<ChecklistCompletionMetric | null>(null);
+  metricsLoading = signal(false);
+  metricsError = signal<string | null>(null);
   loading = signal(true);
   /** a rebuild straight from Trello is in flight */
   pulling = signal(false);
@@ -43,11 +55,12 @@ export class AppComponent implements OnDestroy {
   optimistic = signal<Readonly<Record<string, CheckItemState>>>({});
 
   /** items still to do across all three lists — the one number worth reading at a glance */
-  remaining = computed(() =>
-    this.views()
-      .flatMap((view) => view.checklists)
-      .flatMap((checklist) => checklist.checkItems)
-      .filter((item) => this.stateOf(item) === 'incomplete').length,
+  remaining = computed(
+    () =>
+      this.views()
+        .flatMap((view) => view.checklists)
+        .flatMap((checklist) => checklist.checkItems)
+        .filter((item) => this.stateOf(item) === "incomplete").length
   );
 
   oldestSnapshotSeconds = computed(() => {
@@ -59,9 +72,12 @@ export class AppComponent implements OnDestroy {
 
   /** the check item whose name is open for editing */
   editing = signal<string | null>(null);
-  private renameInput = viewChild<ElementRef<HTMLInputElement>>('rename');
+  private renameInput = viewChild<ElementRef<HTMLInputElement>>("rename");
 
-  private timer = setInterval(() => this.refresh(), REFRESH_MS);
+  private timer = setInterval(() => {
+    this.refresh();
+    if (this.page() === "metrics") this.refreshMetrics();
+  }, REFRESH_MS);
 
   constructor() {
     effect(() => this.renameInput()?.nativeElement.select());
@@ -76,6 +92,61 @@ export class AppComponent implements OnDestroy {
     clearInterval(this.timer);
   }
 
+  openPage(page: "lists" | "metrics"): void {
+    this.page.set(page);
+    if (page === "metrics" && this.metric() === null) this.refreshMetrics(true);
+  }
+
+  changeYear(delta: number): void {
+    const year = this.selectedYear() + delta;
+    if (year < 1970 || year > this.currentYear) return;
+    this.selectedYear.set(year);
+    this.metric.set(null);
+    this.metricsError.set(null);
+    this.refreshMetrics(true);
+  }
+
+  refreshMetrics(showLoading = false): void {
+    const year = this.selectedYear();
+    if (showLoading) this.metricsLoading.set(true);
+    this.api.getChecklistCompletions(year).subscribe({
+      next: (metric) => {
+        if (this.selectedYear() !== year) return;
+        this.metric.set(metric);
+        this.metricsLoading.set(false);
+        this.metricsError.set(null);
+      },
+      error: (err) => {
+        if (this.selectedYear() !== year) return;
+        this.metricsLoading.set(false);
+        this.metricsError.set(
+          err.status === 503
+            ? "Metrics collection has not started yet."
+            : "Could not load checklist metrics."
+        );
+      },
+    });
+  }
+
+  metricBoards(): { name: string; count: number }[] {
+    return Object.entries(this.metric()?.boards || {}).map(([name, count]) => ({
+      name,
+      count,
+    }));
+  }
+
+  metricSyncLabel(): string {
+    const lastSync = this.metric()?.lastSync;
+    return lastSync
+      ? new Date(lastSync).toLocaleString(undefined, {
+          month: "short",
+          day: "numeric",
+          hour: "numeric",
+          minute: "2-digit",
+        })
+      : "Not synced yet";
+  }
+
   refresh(): void {
     this.api.getViews().subscribe({
       next: (views) => {
@@ -87,8 +158,8 @@ export class AppComponent implements OnDestroy {
         this.loading.set(false);
         this.error.set(
           err.status === 503
-            ? 'No snapshot yet. The groomer has not finished a run.'
-            : 'Could not reach the groomer API.',
+            ? "No snapshot yet. The groomer has not finished a run."
+            : "Could not reach the groomer API."
         );
       },
     });
@@ -110,7 +181,9 @@ export class AppComponent implements OnDestroy {
       },
       error: () => {
         this.pulling.set(false);
-        this.error.set('Could not reach Trello. Still showing the last snapshot.');
+        this.error.set(
+          "Could not reach Trello. Still showing the last snapshot."
+        );
       },
     });
   }
@@ -126,14 +199,14 @@ export class AppComponent implements OnDestroy {
 
   completeCount(checklist: { checkItems: ViewCheckItem[] }): number {
     return checklist.checkItems.filter(
-      (item) => this.stateOf(item) === 'complete',
+      (item) => this.stateOf(item) === "complete"
     ).length;
   }
 
   progressPercent(checklist: { checkItems: ViewCheckItem[] }): number {
     if (!checklist.checkItems.length) return 0;
     return Math.round(
-      (this.completeCount(checklist) / checklist.checkItems.length) * 100,
+      (this.completeCount(checklist) / checklist.checkItems.length) * 100
     );
   }
 
@@ -141,7 +214,7 @@ export class AppComponent implements OnDestroy {
     if (this.isPending(item)) return;
 
     const next: CheckItemState =
-      this.stateOf(item) === 'complete' ? 'incomplete' : 'complete';
+      this.stateOf(item) === "complete" ? "incomplete" : "complete";
 
     this.setOptimistic(item.id, next);
     this.setPending(item.id, true);
@@ -157,10 +230,10 @@ export class AppComponent implements OnDestroy {
               checkItems: checklist.checkItems.map((existing) =>
                 existing.id === item.id
                   ? { ...existing, state: next }
-                  : existing,
+                  : existing
               ),
             })),
-          })),
+          }))
         );
         this.clearOptimistic(item.id);
         this.setPending(item.id, false);
@@ -219,7 +292,7 @@ export class AppComponent implements OnDestroy {
           ...items,
           { id: created.id, name: created.name, state: created.state },
         ]);
-        input.value = '';
+        input.value = "";
         this.setPending(checklistId, false);
         this.error.set(null);
       },
@@ -235,7 +308,7 @@ export class AppComponent implements OnDestroy {
   }
 
   freshness(seconds: number | null): string {
-    if (seconds === null) return '';
+    if (seconds === null) return "";
     if (seconds < 90) return `${seconds}s old`;
     const minutes = Math.round(seconds / 60);
     if (minutes < 90) return `${minutes} min old`;
@@ -247,8 +320,8 @@ export class AppComponent implements OnDestroy {
   dueLabel(due: string | null): string | null {
     if (!due) return null;
     return new Date(due).toLocaleDateString(undefined, {
-      month: 'short',
-      day: 'numeric',
+      month: "short",
+      day: "numeric",
     });
   }
 
@@ -259,16 +332,16 @@ export class AppComponent implements OnDestroy {
         checklists: view.checklists.map((checklist) => ({
           ...checklist,
           checkItems: checklist.checkItems.map((existing) =>
-            existing.id === checkItemId ? { ...existing, name } : existing,
+            existing.id === checkItemId ? { ...existing, name } : existing
           ),
         })),
-      })),
+      }))
     );
   }
 
   private updateChecklist(
     checklistId: string,
-    change: (items: ViewCheckItem[]) => ViewCheckItem[],
+    change: (items: ViewCheckItem[]) => ViewCheckItem[]
   ): void {
     this.views.update((views) =>
       views.map((view) => ({
@@ -276,9 +349,9 @@ export class AppComponent implements OnDestroy {
         checklists: view.checklists.map((checklist) =>
           checklist.id === checklistId
             ? { ...checklist, checkItems: change(checklist.checkItems) }
-            : checklist,
+            : checklist
         ),
-      })),
+      }))
     );
   }
 

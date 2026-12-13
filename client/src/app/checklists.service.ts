@@ -1,8 +1,8 @@
-import { HttpClient } from '@angular/common/http';
-import { Injectable, inject } from '@angular/core';
-import { Observable } from 'rxjs';
+import { HttpClient } from "@angular/common/http";
+import { Injectable, inject } from "@angular/core";
+import { Observable } from "rxjs";
 
-export type CheckItemState = 'complete' | 'incomplete';
+export type CheckItemState = "complete" | "incomplete";
 
 export interface ViewCheckItem {
   id: string;
@@ -42,52 +42,67 @@ export interface Identity {
   user: { id: string; username: string; displayName: string } | null;
 }
 
-@Injectable({ providedIn: 'root' })
+export interface ChecklistCompletionMetric {
+  year: number;
+  timeZone: string;
+  count: number;
+  boards: Record<string, number>;
+  backfillComplete: boolean;
+  lastSync: string | null;
+}
+
+@Injectable({ providedIn: "root" })
 export class ChecklistsService {
   private http = inject(HttpClient);
 
   getViews(): Observable<View[]> {
-    return this.http.get<View[]>('/api/views');
+    return this.http.get<View[]>("/api/views");
   }
 
   getIdentity(): Observable<Identity> {
-    return this.http.get<Identity>('/api/me');
+    return this.http.get<Identity>("/api/me");
+  }
+
+  getChecklistCompletions(year: number): Observable<ChecklistCompletionMetric> {
+    return this.http.get<ChecklistCompletionMetric>(
+      `/api/metrics/checklist-completions?year=${year}`
+    );
   }
 
   /**
    * rebuild the board from Trello rather than reading the groomer's last snapshot. Slow — around a
    * dozen sequential Trello requests — so it is only ever triggered by hand.
    */
-  pullFromTrello(board = 'todo'): Observable<{ cards: number }> {
+  pullFromTrello(board = "todo"): Observable<{ cards: number }> {
     return this.http.post<{ cards: number }>(`/api/refresh/${board}`, {});
   }
 
   setCheckItemState(
     cardId: string,
     checkItemId: string,
-    state: CheckItemState,
+    state: CheckItemState
   ): Observable<ViewCheckItem> {
     return this.http.put<ViewCheckItem>(
       `/api/cards/${cardId}/checkItem/${checkItemId}`,
-      { state },
+      { state }
     );
   }
 
   renameCheckItem(
     cardId: string,
     checkItemId: string,
-    name: string,
+    name: string
   ): Observable<ViewCheckItem> {
     return this.http.put<ViewCheckItem>(
       `/api/cards/${cardId}/checkItem/${checkItemId}`,
-      { name },
+      { name }
     );
   }
 
   addCheckItem(checklistId: string, name: string): Observable<ViewCheckItem> {
     return this.http.post<ViewCheckItem>(
       `/api/checklists/${checklistId}/checkItems`,
-      { name },
+      { name }
     );
   }
 
@@ -95,11 +110,11 @@ export class ChecklistsService {
     cardId: string,
     checklistId: string,
     checkItemId: string,
-    direction: 'up' | 'down',
+    direction: "up" | "down"
   ): Observable<{ ids: string[] }> {
     return this.http.put<{ ids: string[] }>(
       `/api/cards/${cardId}/checklists/${checklistId}/checkItems/${checkItemId}/position`,
-      { direction },
+      { direction }
     );
   }
 }

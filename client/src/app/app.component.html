@@ -1,19 +1,32 @@
 <header class="masthead">
   <div class="masthead__identity">
-    <p class="eyebrow">Standing lists</p>
+    <p class="eyebrow">
+      {{ page() === "lists" ? "Standing lists" : "Checklist history" }}
+    </p>
     <h1>
-      <span class="tally">{{ remaining() }}</span>
-      <span class="tally__unit">left</span>
+      @if (page() === "lists") {
+        <span class="tally">{{ remaining() }}</span>
+        <span class="tally__unit">left</span>
+      } @else {
+        <span class="tally">{{ metric()?.count ?? "—" }}</span>
+        <span class="tally__unit">done in {{ selectedYear() }}</span>
+      }
     </h1>
   </div>
 
   <div class="masthead__meta">
-    @if (oldestSnapshotSeconds() !== null) {
+    @if (page() === "lists" && oldestSnapshotSeconds() !== null) {
       <p class="meta__line">
         Snapshot {{ freshness(oldestSnapshotSeconds()) }}
       </p>
     }
-    <p class="meta__line meta__line--quiet">Ticks go straight to Trello</p>
+    <p class="meta__line meta__line--quiet">
+      {{
+        page() === "lists"
+          ? "Ticks go straight to Trello"
+          : "From Trello activity history"
+      }}
+    </p>
     @if (identity()?.user) {
       <p class="meta__line meta__line--quiet">
         {{ identity()!.user!.username || identity()!.user!.displayName }} ·
@@ -21,130 +34,230 @@
       </p>
     }
     <div class="actions">
-      <button type="button" class="action" (click)="refresh()">Refresh</button>
-      <button
-        type="button"
-        class="action"
-        [disabled]="pulling()"
-        (click)="pullFromTrello()"
-      >
-        {{ pulling() ? 'Pulling…' : 'Pull from Trello' }}
-      </button>
+      @if (page() === "lists") {
+        <button type="button" class="action" (click)="refresh()">
+          Refresh
+        </button>
+        <button
+          type="button"
+          class="action"
+          [disabled]="pulling()"
+          (click)="pullFromTrello()"
+        >
+          {{ pulling() ? "Pulling…" : "Pull from Trello" }}
+        </button>
+      } @else {
+        <button type="button" class="action" (click)="refreshMetrics()">
+          Refresh
+        </button>
+      }
     </div>
   </div>
 </header>
 
-@if (error()) {
-  <p class="notice notice--error" role="alert">{{ error() }}</p>
-}
+<nav class="view-switch" aria-label="Checklist client views">
+  <button
+    type="button"
+    class="view-switch__tab"
+    [class.view-switch__tab--active]="page() === 'lists'"
+    [attr.aria-pressed]="page() === 'lists'"
+    (click)="openPage('lists')"
+  >
+    Lists
+  </button>
+  <button
+    type="button"
+    class="view-switch__tab"
+    [class.view-switch__tab--active]="page() === 'metrics'"
+    [attr.aria-pressed]="page() === 'metrics'"
+    (click)="openPage('metrics')"
+  >
+    Metrics
+  </button>
+</nav>
 
-@if (loading()) {
-  <p class="notice">Reading the latest snapshot…</p>
-} @else {
-  <main class="board">
-    @for (view of views(); track view.key) {
-      <section class="column" [attr.data-list]="view.key">
-        <header class="column__head">
-          <h2>{{ view.label }}</h2>
-          @if (view.card) {
-            <p class="column__sub">
-              {{ view.card.listName }}
-              @if (dueLabel(view.card.due)) {
-                · due {{ dueLabel(view.card.due) }}
-              }
-            </p>
+@if (page() === "metrics") {
+  <main class="metrics">
+    <div class="metrics__head">
+      <div>
+        <p class="eyebrow">Annual total</p>
+        <h2>Checklist items checked off</h2>
+        <p class="metrics__description">
+          Each item counts once per year, across your configured Trello boards.
+        </p>
+      </div>
+      <div class="year-picker" aria-label="Choose year">
+        <button
+          type="button"
+          class="action"
+          aria-label="Previous year"
+          [disabled]="selectedYear() <= 1970"
+          (click)="changeYear(-1)"
+        >
+          ←
+        </button>
+        <span class="year-picker__year">{{ selectedYear() }}</span>
+        <button
+          type="button"
+          class="action"
+          aria-label="Next year"
+          [disabled]="selectedYear() >= currentYear"
+          (click)="changeYear(1)"
+        >
+          →
+        </button>
+      </div>
+    </div>
+
+    @if (metricsLoading()) {
+      <p class="notice">Reading checklist history…</p>
+    }
+    @if (metricsError()) {
+      <p class="notice notice--error" role="alert">{{ metricsError() }}</p>
+    }
+    @if (metric(); as result) {
+      <section class="metrics__details" aria-label="Year breakdown">
+        <div class="metrics__status">
+          <span>{{
+            result.backfillComplete
+              ? "Historical backfill complete"
+              : "Historical backfill in progress — count may rise"
+          }}</span>
+          <span>Last synced {{ metricSyncLabel() }}</span>
+        </div>
+        <h3>By board</h3>
+        <ul class="metrics__boards">
+          @for (board of metricBoards(); track board.name) {
+            <li>
+              <span>{{ board.name }}</span
+              ><strong>{{ board.count }}</strong>
+            </li>
           }
-        </header>
-
-        @if (!view.card) {
-          <p class="empty">
-            No current card. The groomer creates one on its next run.
-          </p>
-        } @else if (!view.checklists.length) {
-          <p class="empty">This card has no checklists.</p>
-        } @else {
-          @for (checklist of view.checklists; track checklist.id) {
-            <article class="checklist">
-              <div class="checklist__head">
-                <h3>{{ checklist.name }}</h3>
-                <p class="count">
-                  {{ completeCount(checklist) }}/{{ checklist.checkItems.length }}
-                </p>
-              </div>
-
-              <div
-                class="gauge"
-                role="progressbar"
-                [attr.aria-valuenow]="progressPercent(checklist)"
-                aria-valuemin="0"
-                aria-valuemax="100"
-                [attr.aria-label]="checklist.name + ' progress'"
-              >
-                <span
-                  class="gauge__fill"
-                  [style.width.%]="progressPercent(checklist)"
-                ></span>
-              </div>
-
-              @if (!checklist.checkItems.length) {
-                <p class="empty">Nothing left here.</p>
-              } @else {
-                <ul class="items">
-                  @for (item of checklist.checkItems; track item.id) {
-                    <li
-                      class="item"
-                      [class.item--done]="stateOf(item) === 'complete'"
-                      [class.item--pending]="isPending(item)"
-                    >
-                      @if (editing() === item.id) {
-                        <input
-                          #rename
-                          class="rename"
-                          type="text"
-                          [value]="item.name"
-                          [attr.aria-label]="'Rename ' + item.name"
-                          (keydown.enter)="saveEdit(checklist.cardId, item, rename)"
-                          (keydown.escape)="cancelEdit()"
-                          (blur)="saveEdit(checklist.cardId, item, rename)"
-                        />
-                      } @else {
-                        <label>
-                          <input
-                            type="checkbox"
-                            [checked]="stateOf(item) === 'complete'"
-                            [disabled]="isPending(item)"
-                            (change)="toggle(checklist.cardId, item)"
-                          />
-                          <span class="item__name">{{ item.name }}</span>
-                        </label>
-                        <button
-                          type="button"
-                          class="edit"
-                          [attr.aria-label]="'Rename ' + item.name"
-                          [disabled]="isPending(item)"
-                          (click)="startEdit(item)"
-                        >
-                          Edit
-                        </button>
-                      }
-                    </li>
-                  }
-                </ul>
-              }
-
-              <input
-                #draft
-                class="add"
-                type="text"
-                placeholder="Add an item"
-                [attr.aria-label]="'Add to ' + checklist.name"
-                [disabled]="isAdding(checklist.id)"
-                (keydown.enter)="addItem(checklist.id, draft)"
-              />
-            </article>
-          }
-        }
+        </ul>
+        <p class="metrics__footnote">
+          Years follow America/Chicago time. Rechecking the same item in one
+          year still counts once.
+        </p>
       </section>
     }
   </main>
+} @else {
+  @if (error()) {
+    <p class="notice notice--error" role="alert">{{ error() }}</p>
+  }
+
+  @if (loading()) {
+    <p class="notice">Reading the latest snapshot…</p>
+  } @else {
+    <main class="board">
+      @for (view of views(); track view.key) {
+        <section class="column" [attr.data-list]="view.key">
+          <header class="column__head">
+            <h2>{{ view.label }}</h2>
+            @if (view.card) {
+              <p class="column__sub">
+                {{ view.card.listName }}
+                @if (dueLabel(view.card.due)) {
+                  · due {{ dueLabel(view.card.due) }}
+                }
+              </p>
+            }
+          </header>
+
+          @if (!view.card) {
+            <p class="empty">
+              No current card. The groomer creates one on its next run.
+            </p>
+          } @else if (!view.checklists.length) {
+            <p class="empty">This card has no checklists.</p>
+          } @else {
+            @for (checklist of view.checklists; track checklist.id) {
+              <article class="checklist">
+                <div class="checklist__head">
+                  <h3>{{ checklist.name }}</h3>
+                  <p class="count">
+                    {{ completeCount(checklist) }}/{{
+                      checklist.checkItems.length
+                    }}
+                  </p>
+                </div>
+
+                <div
+                  class="gauge"
+                  role="progressbar"
+                  [attr.aria-valuenow]="progressPercent(checklist)"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                  [attr.aria-label]="checklist.name + ' progress'"
+                >
+                  <span
+                    class="gauge__fill"
+                    [style.width.%]="progressPercent(checklist)"
+                  ></span>
+                </div>
+
+                @if (!checklist.checkItems.length) {
+                  <p class="empty">Nothing left here.</p>
+                } @else {
+                  <ul class="items">
+                    @for (item of checklist.checkItems; track item.id) {
+                      <li
+                        class="item"
+                        [class.item--done]="stateOf(item) === 'complete'"
+                        [class.item--pending]="isPending(item)"
+                      >
+                        @if (editing() === item.id) {
+                          <input
+                            #rename
+                            class="rename"
+                            type="text"
+                            [value]="item.name"
+                            [attr.aria-label]="'Rename ' + item.name"
+                            (keydown.enter)="
+                              saveEdit(checklist.cardId, item, rename)
+                            "
+                            (keydown.escape)="cancelEdit()"
+                            (blur)="saveEdit(checklist.cardId, item, rename)"
+                          />
+                        } @else {
+                          <label>
+                            <input
+                              type="checkbox"
+                              [checked]="stateOf(item) === 'complete'"
+                              [disabled]="isPending(item)"
+                              (change)="toggle(checklist.cardId, item)"
+                            />
+                            <span class="item__name">{{ item.name }}</span>
+                          </label>
+                          <button
+                            type="button"
+                            class="edit"
+                            [attr.aria-label]="'Rename ' + item.name"
+                            [disabled]="isPending(item)"
+                            (click)="startEdit(item)"
+                          >
+                            Edit
+                          </button>
+                        }
+                      </li>
+                    }
+                  </ul>
+                }
+
+                <input
+                  #draft
+                  class="add"
+                  type="text"
+                  placeholder="Add an item"
+                  [attr.aria-label]="'Add to ' + checklist.name"
+                  [disabled]="isAdding(checklist.id)"
+                  (keydown.enter)="addItem(checklist.id, draft)"
+                />
+              </article>
+            }
+          }
+        </section>
+      }
+    </main>
+  }
 }

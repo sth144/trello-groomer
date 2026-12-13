@@ -119,6 +119,121 @@ h1 {
   cursor: progress;
 }
 
+/* ---------------------------------------------------------------- views and metrics */
+
+.view-switch {
+  display: flex;
+  gap: 1.5rem;
+  border-bottom: 1px solid var(--rule);
+}
+
+.view-switch__tab {
+  padding: 1rem 0 0.85rem;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.view-switch__tab:hover,
+.view-switch__tab--active {
+  color: var(--ink);
+}
+
+.view-switch__tab--active {
+  border-bottom-color: var(--ink);
+}
+
+.view-switch__tab:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+
+.metrics {
+  max-width: 44rem;
+  margin-top: 2rem;
+}
+
+.metrics__head,
+.metrics__status,
+.metrics__boards li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.metrics__head {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.metrics__head h2 {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 500;
+}
+
+.metrics__description,
+.metrics__footnote {
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
+.year-picker {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.year-picker__year {
+  min-width: 3rem;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.metrics__details {
+  margin-top: 1.5rem;
+  border-top: 1px solid var(--rule);
+}
+
+.metrics__status {
+  flex-wrap: wrap;
+  padding: 1rem 0;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.72rem;
+}
+
+.metrics__details h3 {
+  margin: 1.5rem 0 0.4rem;
+  font-size: 0.92rem;
+  font-weight: 500;
+}
+
+.metrics__boards {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.metrics__boards li {
+  padding: 0.7rem 0;
+  border-bottom: 1px solid var(--rule);
+  text-transform: capitalize;
+}
+
+.metrics__boards strong {
+  font-family: var(--mono);
+  font-size: 0.9rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---------------------------------------------------------------- notices */
 
 .notice {
@@ -146,20 +261,20 @@ h1 {
   padding-top: 1rem;
 }
 
-.column[data-list='sprint'] {
+.column[data-list="sprint"] {
   --accent: var(--sprint);
 }
-.column[data-list='groceries'] {
+.column[data-list="groceries"] {
   --accent: var(--groceries);
 }
-.column[data-list='research'] {
+.column[data-list="research"] {
   --accent: var(--research);
 }
-.column[data-list='homelab'] {
+.column[data-list="homelab"] {
   --accent: var(--homelab);
 }
 /* ad-hoc cards pulled in from the Today list all share one hue */
-.column[data-list^='today-'] {
+.column[data-list^="today-"] {
   --accent: var(--today);
 }
 

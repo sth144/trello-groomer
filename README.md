@@ -55,6 +55,8 @@ ticked box does not spring back on the next poll.
 
 The client (`client/`) is a standalone Angular app with its own `package.json`, kept separate so its
 toolchain does not collide with this project's TypeScript and RxJS versions.
+Use the **Metrics** tab in the checklist client to browse yearly completion totals and per-board
+counts without opening the raw JSON endpoint.
 
 ### Authentication
 
