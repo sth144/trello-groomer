@@ -57,6 +57,44 @@ function setup(
 }
 
 describe("processTaskAggregatorItems", () => {
+  it("keeps the current Today card ahead of newer cards due later", async () => {
+    const domain = "House projects";
+    const cards = [
+      { id: "6aaa", idList: "today" },
+      { id: "6bbb", idList: "today" },
+      { id: "6ccc", idList: "week" },
+    ].map((card) => ({
+      ...card,
+      name: domain,
+      desc: `Auto-generated from task-aggregator.ts, domain ${domain}`,
+      dueComplete: false,
+    }));
+    const calls: string[] = [];
+    const controller: any = {
+      BoardModel: {
+        getAllCards: () => cards,
+        getListByName: (name: string) => ({
+          id:
+            ({ Done: "done", Today: "today", "This Week": "week" } as any)[
+              name
+            ] || "month",
+        }),
+      },
+      getChecklistsForCardId: async (cardId: string) => [
+        {
+          id: `${cardId}-list`,
+          checkItems: [] as any[],
+        },
+      ],
+      moveCardToList: async (cardId: string) => calls.push(`move:${cardId}`),
+      sortChecklistIncompleteFirst: async (cardId: string) =>
+        calls.push(`sort:${cardId}`),
+    };
+    await processTaskAggregatorItems(controller);
+    expect(calls).to.include("sort:6bbb");
+    expect(calls).not.to.include("move:6bbb");
+  });
+
   for (const domain of ["Amy conversation backlog", "House projects"]) {
     it(`consolidates older generated ${domain} cards without touching unrelated cards`, async () => {
       const cards = [

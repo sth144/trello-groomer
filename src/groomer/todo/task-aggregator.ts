@@ -123,6 +123,20 @@ export async function processTaskAggregatorItems(
 ): Promise<void> {
   const allCards = await todoController.BoardModel.getAllCards();
   const doneListId = todoController.BoardModel.getListByName("Done")?.id;
+  const activeListIds = [
+    "Today",
+    "Tomorrow",
+    "This Week",
+    "This Month",
+    "Inbox",
+    "Backlog",
+  ]
+    .map((name) => todoController.BoardModel.getListByName(name)?.id)
+    .filter((id) => !!id);
+  const listRank = (card: ICard) => {
+    const index = activeListIds.indexOf(card.idList);
+    return index < 0 ? activeListIds.length : index;
+  };
   const groupedItems: Record<string, ICard[]> = {};
   const groups = new Set<string>();
 
@@ -148,8 +162,8 @@ export async function processTaskAggregatorItems(
         card.idList !== doneListId &&
         itemKey(card.name) === groupKey
     );
-    // Trello card IDs encode creation time. Select the newest card so an older
-    // completed checklist cannot be rotated again on every run.
+    // Prefer the card in the nearest active list. Within that list, Trello IDs
+    // select the newest card so an older completed checklist is not reused.
     const generated = matching.filter(
       (card) =>
         itemKey(
@@ -157,7 +171,7 @@ export async function processTaskAggregatorItems(
         ) === groupKey
     );
     let aggregatorCard = (generated.length ? generated : matching).sort(
-      (a, b) => b.id.localeCompare(a.id)
+      (a, b) => listRank(a) - listRank(b) || b.id.localeCompare(a.id)
     )[0];
     if (!aggregatorCard) {
       aggregatorCard = await createNewTaskAggregatorFromTemplate(
