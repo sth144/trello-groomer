@@ -40,6 +40,84 @@ async function addVerifiedItem(
   return item;
 }
 
+async function moveIncompleteItems(
+  controller: BoardController<ToDoBoardModel>,
+  sourceCardId: string,
+  sourceChecklists: Checklist[],
+  targetCardId: string,
+  targetChecklist: Checklist,
+  knownItems: Set<string>
+): Promise<void> {
+  const pending = sourceChecklists.reduce(
+    (items, checklist) =>
+      items.concat(
+        checklist.checkItems
+          .filter((item) => item.state === "incomplete")
+          .map((item) => ({ checklistId: checklist.id, item }))
+      ),
+    [] as { checklistId: string; item: CheckItem }[]
+  );
+  for (const { item } of pending) {
+    const key = itemKey(item.name);
+    if (!knownItems.has(key)) {
+      const added = await addVerifiedItem(
+        controller,
+        targetChecklist.id,
+        item.name
+      );
+      knownItems.add(key);
+      targetChecklist.checkItems.push(added);
+    }
+  }
+
+  // The create response alone is not enough to justify deleting source items.
+  const target = (await controller.getChecklistsForCardId(targetCardId)).find(
+    (checklist: Checklist) => checklist.id === targetChecklist.id
+  ) as Checklist | undefined;
+  if (!target) {
+    throw new Error(`Cannot verify checklist on aggregator ${targetCardId}`);
+  }
+  const targetNames = new Set(
+    target.checkItems
+      .filter((item) => item.state === "incomplete")
+      .map((item) => itemKey(item.name))
+  );
+  if (pending.some(({ item }) => !targetNames.has(itemKey(item.name)))) {
+    throw new Error(`Cannot verify copied items on aggregator ${targetCardId}`);
+  }
+
+  for (const { checklistId, item } of pending) {
+    await controller.removeCheckItemFromChecklist(checklistId, item.id);
+  }
+  const source = (await controller.getChecklistsForCardId(
+    sourceCardId
+  )) as Checklist[];
+  if (
+    sourceChecklists.some(
+      (checklist) => !source.some((current) => current.id === checklist.id)
+    )
+  ) {
+    throw new Error(`Cannot verify checklist on aggregator ${sourceCardId}`);
+  }
+  const remainingIds = new Set(
+    source.reduce(
+      (ids, checklist) =>
+        ids.concat(checklist.checkItems.map((item) => item.id)),
+      [] as string[]
+    )
+  );
+  if (pending.some(({ item }) => remainingIds.has(item.id))) {
+    throw new Error(`Cannot verify moved items on aggregator ${sourceCardId}`);
+  }
+  if (
+    source.some((checklist) =>
+      checklist.checkItems.some((item) => item.state === "incomplete")
+    )
+  ) {
+    throw new Error(`Unfinished items remain on aggregator ${sourceCardId}`);
+  }
+}
+
 export async function processTaskAggregatorItems(
   todoController: BoardController<ToDoBoardModel>
 ): Promise<void> {
@@ -72,8 +150,11 @@ export async function processTaskAggregatorItems(
     );
     // Trello card IDs encode creation time. Select the newest card so an older
     // completed checklist cannot be rotated again on every run.
-    const generated = matching.filter((card) =>
-      (card.desc || "").startsWith(GENERATED_AGGREGATOR_DESCRIPTION)
+    const generated = matching.filter(
+      (card) =>
+        itemKey(
+          (GENERATED_DOMAIN_PATTERN.exec(card.desc || "") || [])[1] || ""
+        ) === groupKey
     );
     let aggregatorCard = (generated.length ? generated : matching).sort(
       (a, b) => b.id.localeCompare(a.id)
@@ -101,6 +182,26 @@ export async function processTaskAggregatorItems(
         .map((item) => itemKey(item.name))
     );
 
+    // A previous rotation (or a copied generated card) can leave several live
+    // cards for one domain. Keep completed history on the older cards, but carry
+    // their unfinished work into the current card before moving them to Done.
+    for (const oldCard of generated) {
+      if (oldCard.id === aggregatorCard.id) continue;
+      const oldChecklists = (await todoController.getChecklistsForCardId(
+        oldCard.id
+      )) as Checklist[];
+      await moveIncompleteItems(
+        todoController,
+        oldCard.id,
+        oldChecklists,
+        aggregatorCard.id,
+        targetChecklist,
+        knownItems
+      );
+      if (doneListId)
+        await todoController.moveCardToList(oldCard.id, doneListId);
+    }
+
     for (const card of cardsInGroup) {
       const name = card.desc.trim();
       if (!name)
@@ -127,28 +228,19 @@ export async function processTaskAggregatorItems(
         await todoController.getChecklistsForCardId(newCard.id)
       )[0];
       if (!newChecklist) {
-        await todoController.deleteCardByID(newCard.id);
         throw new Error(`New aggregator ${newCard.id} has no checklist`);
       }
 
-      const remaining = targetChecklist.checkItems.filter(
-        (item) => item.state === "incomplete"
+      await moveIncompleteItems(
+        todoController,
+        aggregatorCard.id,
+        [targetChecklist],
+        newCard.id,
+        newChecklist,
+        new Set<string>()
       );
-      try {
-        for (const item of remaining) {
-          await addVerifiedItem(todoController, newChecklist.id, item.name);
-        }
-      } catch (error) {
-        // Leave the original intact if the new checklist is incomplete.
-        await todoController.deleteCardByID(newCard.id);
-        throw error;
-      }
-      for (const item of remaining) {
-        await todoController.removeCheckItemFromChecklist(
-          targetChecklist.id,
-          item.id
-        );
-      }
+      if (doneListId)
+        await todoController.moveCardToList(aggregatorCard.id, doneListId);
       aggregatorCard = newCard;
     }
     aggregatorCardIds.add(aggregatorCard.id);

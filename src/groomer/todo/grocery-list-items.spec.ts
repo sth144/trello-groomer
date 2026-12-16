@@ -37,6 +37,11 @@ describe("processGroceryListItems (manual mocks)", () => {
         checkItemId: string
       ) => {},
       deleteCardByID: async (cardId: string) => {},
+      sortChecklistIncompleteFirst: async (
+        _cardId: string,
+        _checklistId: string
+      ) => {},
+      deduplicateChecklistItems: async (_checklistId: string) => {},
     };
   });
 

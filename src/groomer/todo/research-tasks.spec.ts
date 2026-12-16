@@ -40,6 +40,13 @@ describe("processResearchTasks (manual mocks)", () => {
         _checkItemId: string
       ): Promise<void> => {},
       deleteCardByID: async (_cardId: string): Promise<void> => {},
+      sortChecklistIncompleteFirst: async (
+        _cardId: string,
+        _checklistId: string
+      ): Promise<void> => {},
+      deduplicateChecklistItems: async (
+        _checklistId: string
+      ): Promise<void> => {},
     };
   });
 
