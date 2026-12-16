@@ -51,6 +51,28 @@ export interface ChecklistCompletionMetric {
   lastSync: string | null;
 }
 
+export interface ChecklistActionRow {
+  id: string;
+  date: string;
+  board: string;
+  memberId: string;
+  cardId: string;
+  cardName: string;
+  checklistName: string;
+  itemId: string;
+  itemName: string;
+  state: string;
+}
+
+export interface ChecklistActionPage {
+  rows: ChecklistActionRow[];
+  total: number;
+  offset: number;
+  limit: number;
+  backfillComplete: boolean;
+  months: number[];
+}
+
 @Injectable({ providedIn: "root" })
 export class ChecklistsService {
   private http = inject(HttpClient);
@@ -66,6 +88,18 @@ export class ChecklistsService {
   getChecklistCompletions(year: number): Observable<ChecklistCompletionMetric> {
     return this.http.get<ChecklistCompletionMetric>(
       `/api/metrics/checklist-completions?year=${year}`
+    );
+  }
+
+  searchChecklistActions(
+    filters: Record<string, string | number>
+  ): Observable<ChecklistActionPage> {
+    const params = new URLSearchParams();
+    Object.entries(filters).forEach(([key, value]) => {
+      if (value !== "") params.set(key, String(value));
+    });
+    return this.http.get<ChecklistActionPage>(
+      `/api/metrics/checklist-actions?${params}`
     );
   }
 

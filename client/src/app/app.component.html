@@ -139,6 +139,40 @@
           year still counts once.
         </p>
       </section>
+
+      <section class="explorer" aria-label="Checklist activity explorer">
+        <header class="explorer__header">
+          <div><p class="eyebrow">Explore your archive</p><h2>Activity over time</h2></div>
+          <button type="button" class="action" (click)="downloadActions()">Export current rows</button>
+        </header>
+        <div class="chart-wrap">
+          <svg class="chart" viewBox="0 0 760 205" role="img" [attr.aria-label]="'Monthly checklist completions in ' + selectedYear()">
+            <line x1="35" y1="155" x2="735" y2="155" class="chart__axis" />
+            @for (bar of monthlyBars(); track bar.label) {
+              <rect [attr.x]="bar.x" [attr.y]="bar.y" width="32" [attr.height]="bar.height" rx="3" class="chart__bar"><title>{{ bar.label }}: {{ bar.value }}</title></rect>
+              <text [attr.x]="bar.x + 16" y="180" text-anchor="middle" class="chart__label">{{ bar.label }}</text>
+              <text [attr.x]="bar.x + 16" [attr.y]="bar.y - 5" text-anchor="middle" class="chart__value">{{ bar.value || '' }}</text>
+            }
+          </svg>
+          <p class="metrics__footnote">Monthly completion activity from the current filtered results.</p>
+        </div>
+        <form class="filters" (submit)="$event.preventDefault(); searchActions()">
+          <input type="search" placeholder="Search cards and items" aria-label="Search cards and items" [value]="actionQuery()" (input)="actionQuery.set($any($event.target).value)" />
+          <select aria-label="Filter board" [value]="actionBoard()" (change)="actionBoard.set($any($event.target).value)"><option value="">All boards</option>@for (board of metricBoards(); track board.name) { <option [value]="board.name">{{ board.name }}</option> }</select>
+          <select aria-label="Filter state" [value]="actionState()" (change)="actionState.set($any($event.target).value)"><option value="">All states</option><option value="complete">Complete</option><option value="incomplete">Incomplete</option></select>
+          <label>From <input type="date" [value]="actionFrom()" (change)="actionFrom.set($any($event.target).value)" /></label>
+          <label>To <input type="date" [value]="actionTo()" (change)="actionTo.set($any($event.target).value)" /></label>
+          <button type="submit" class="action">Apply</button>
+        </form>
+        @if (actionError()) { <p class="notice notice--error" role="alert">{{ actionError() }}</p> }
+        <p class="explorer__summary">{{ actionTotal() }} matching actions · {{ actionLoading() ? 'Loading…' : 'showing ' + (actionTotal() ? actionOffset() + 1 : 0) + '–' + (actionOffset() + actionRows().length) }}</p>
+        <div class="table-scroll"><table class="activity-table"><thead><tr><th>Date</th><th>Board</th><th>Card</th><th>Checklist item</th><th>State</th></tr></thead><tbody>
+          @for (row of actionRows(); track row.id) { <tr><td>{{ row.date | date:'medium' }}</td><td>{{ row.board }}</td><td>{{ row.cardName }}</td><td>{{ row.itemName }}</td><td><span class="state-chip" [class.state-chip--complete]="row.state === 'complete'">{{ row.state }}</span></td></tr> }
+          @if (!actionRows().length && !actionLoading()) { <tr><td colspan="5" class="table-empty">No matching actions in the collected archive.</td></tr> }
+        </tbody></table></div>
+        <footer class="pagination"><button class="action" type="button" [disabled]="actionOffset() === 0" (click)="pageActions(-1)">Previous</button><button class="action" type="button" [disabled]="actionOffset() + actionRows().length >= actionTotal()" (click)="pageActions(1)">Next</button></footer>
+      </section>
+
     }
   </main>
 } @else {

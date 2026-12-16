@@ -234,6 +234,29 @@ h1 {
   font-variant-numeric: tabular-nums;
 }
 
+.explorer { margin-top: 3rem; border-top: 1px solid var(--rule); padding-top: 1.5rem; }
+.explorer__header, .pagination { display:flex; align-items:center; justify-content:space-between; gap:1rem; }
+.explorer__header h2 { margin:0; font-size:1.25rem; font-weight:500; }
+.chart-wrap { margin:1rem 0 1.5rem; padding:1rem; border:1px solid var(--rule); }
+.chart { display:block; width:100%; height:auto; }
+.chart__axis { stroke:var(--rule); }
+.chart__bar { fill:#7aa7ff; opacity:.8; }
+.chart__label, .chart__value { fill:var(--muted); font:11px var(--mono); }
+.filters { display:flex; flex-wrap:wrap; align-items:end; gap:.65rem; margin:1rem 0; }
+.filters input, .filters select { min-height:2.3rem; padding:.4rem .55rem; color:var(--ink); background:var(--surface); border:1px solid var(--rule); border-radius:2px; font: .8rem var(--sans); }
+.filters label { display:grid; gap:.2rem; color:var(--muted); font: .68rem var(--mono); }
+.explorer__summary { color:var(--muted); font: .75rem var(--mono); }
+.table-scroll { overflow:auto; border:1px solid var(--rule); }
+.activity-table { width:100%; border-collapse:collapse; text-align:left; }
+.activity-table th, .activity-table td { padding:.7rem .75rem; border-bottom:1px solid var(--rule); vertical-align:top; }
+.activity-table th { color:var(--muted); font: .68rem var(--mono); text-transform:uppercase; letter-spacing:.08em; }
+.activity-table td { font-size:.82rem; }
+.state-chip { color:var(--muted); font: .7rem var(--mono); }
+.state-chip--complete { color:#4fbe84; }
+.table-empty { text-align:center; color:var(--muted); padding:2rem !important; }
+.pagination { justify-content:flex-end; margin-top:.8rem; }
+
+
 /* ---------------------------------------------------------------- notices */
 
 .notice {

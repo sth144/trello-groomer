@@ -362,6 +362,60 @@ export function createApiServer(options: ApiServerOptions) {
     }
   );
 
+  app.get(
+    "/api/metrics/checklist-actions",
+    (req: ApiRequest, res: ApiResponse) => {
+      const ownerId = metricsStore.getOwnerId();
+      if (!ownerId) {
+        res
+          .status(503)
+          .json({ error: "Metrics collection has not started yet" });
+        return;
+      }
+      const year =
+        req.query.year === undefined ? undefined : Number(req.query.year);
+      if (
+        year !== undefined &&
+        (!Number.isInteger(year) || year < 1970 || year > 9999)
+      ) {
+        res.status(400).json({ error: "year must be a calendar year" });
+        return;
+      }
+      const offset = Math.max(0, parseInt(req.query.offset, 10) || 0);
+      const limit = Math.min(
+        200,
+        Math.max(1, parseInt(req.query.limit, 10) || 50)
+      );
+      try {
+        const result = metricsStore.searchActions(
+          options.metricsBoards || [],
+          ownerId,
+          {
+            year,
+            from: req.query.from,
+            to: req.query.to,
+            board: req.query.board,
+            state: req.query.state,
+            q: req.query.q,
+            offset,
+            limit,
+          }
+        );
+        res.json({
+          ...result,
+          offset,
+          limit,
+          backfillComplete: (options.metricsBoards || []).every(
+            (board) => metricsStore.getCursor(board).backfillComplete
+          ),
+        });
+      } catch (error) {
+        logger.error(`Failed to search checklist actions: ${error}`);
+        res.status(500).json({ error: "Could not search checklist actions" });
+      }
+    }
+  );
+
   /************************************* refresh *************************************/
 
   /**

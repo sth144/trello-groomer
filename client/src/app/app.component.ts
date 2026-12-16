@@ -8,9 +8,11 @@ import {
   signal,
   viewChild,
 } from "@angular/core";
+import { DatePipe } from "@angular/common";
 import {
   CheckItemState,
   ChecklistCompletionMetric,
+  ChecklistActionRow,
   ChecklistsService,
   Identity,
   View,
@@ -22,7 +24,7 @@ const LOGIN_URL = "/auth/trello";
 
 @Component({
   selector: "app-root",
-  imports: [],
+  imports: [DatePipe],
   templateUrl: "./app.component.html",
   styleUrl: "./app.component.css",
 })
@@ -41,6 +43,18 @@ export class AppComponent implements OnDestroy {
   metric = signal<ChecklistCompletionMetric | null>(null);
   metricsLoading = signal(false);
   metricsError = signal<string | null>(null);
+  actionRows = signal<ChecklistActionRow[]>([]);
+  actionMonths = signal<number[]>(new Array(12).fill(0));
+  actionTotal = signal(0);
+  actionOffset = signal(0);
+  actionQuery = signal("");
+  actionBoard = signal("");
+  actionState = signal("");
+  actionFrom = signal("");
+  actionTo = signal("");
+  actionLoading = signal(false);
+  actionError = signal<string | null>(null);
+  private actionRequest = 0;
   loading = signal(true);
   /** a rebuild straight from Trello is in flight */
   pulling = signal(false);
@@ -94,7 +108,102 @@ export class AppComponent implements OnDestroy {
 
   openPage(page: "lists" | "metrics"): void {
     this.page.set(page);
-    if (page === "metrics" && this.metric() === null) this.refreshMetrics(true);
+    if (page === "metrics") {
+      if (this.metric() === null) this.refreshMetrics(true);
+      this.searchActions();
+    }
+  }
+
+  searchActions(reset = true): void {
+    if (reset) this.actionOffset.set(0);
+    this.actionLoading.set(true);
+    this.actionError.set(null);
+    const request = ++this.actionRequest;
+    this.api
+      .searchChecklistActions({
+        year: this.selectedYear(),
+        q: this.actionQuery(),
+        board: this.actionBoard(),
+        state: this.actionState(),
+        from: this.actionFrom(),
+        to: this.actionTo(),
+        offset: this.actionOffset(),
+        limit: 50,
+      })
+      .subscribe({
+        next: (page) => {
+          if (request !== this.actionRequest) return;
+          this.actionRows.set(page.rows);
+          this.actionTotal.set(page.total);
+          this.actionMonths.set(page.months);
+          this.actionLoading.set(false);
+        },
+        error: () => {
+          if (request !== this.actionRequest) return;
+          this.actionLoading.set(false);
+          this.actionError.set("Could not search checklist history.");
+        },
+      });
+  }
+
+  pageActions(delta: number): void {
+    const next = Math.max(
+      0,
+      Math.min(
+        this.actionOffset() + delta * 50,
+        Math.max(0, this.actionTotal() - 1)
+      )
+    );
+    this.actionOffset.set(next);
+    this.searchActions(false);
+  }
+
+  downloadActions(): void {
+    const rows = this.actionRows();
+    const columns: (keyof ChecklistActionRow)[] = [
+      "date",
+      "board",
+      "cardName",
+      "checklistName",
+      "itemName",
+      "state",
+      "id",
+    ];
+    const csvCell = (value: string) => {
+      const safe = /^[\s]*[=+\-@]/.test(value) ? `'${value}` : value;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
+    const csv = [
+      columns.join(","),
+      ...rows.map((row) =>
+        columns.map((key) => csvCell(String(row[key] || ""))).join(",")
+      ),
+    ].join("\r\n");
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+    link.download = `trello-checklist-actions-${this.selectedYear()}.csv`;
+    link.click();
+    URL.revokeObjectURL(link.href);
+  }
+
+  monthlyBars(): {
+    label: string;
+    value: number;
+    x: number;
+    y: number;
+    height: number;
+  }[] {
+    const counts = this.actionMonths();
+    const max = Math.max(1, ...counts);
+    return counts.map((value, index) => ({
+      label: new Date(2020, index, 1).toLocaleString(undefined, {
+        month: "short",
+      }),
+      value,
+      x: 44 + index * 58,
+      y: 154 - (value / max) * 120,
+      height: (value / max) * 120,
+    }));
   }
 
   changeYear(delta: number): void {
@@ -104,6 +213,7 @@ export class AppComponent implements OnDestroy {
     this.metric.set(null);
     this.metricsError.set(null);
     this.refreshMetrics(true);
+    this.searchActions();
   }
 
   refreshMetrics(showLoading = false): void {

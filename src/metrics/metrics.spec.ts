@@ -54,6 +54,26 @@ describe("checklist metrics", () => {
     expect(summary.backfillComplete).to.equal(true);
   });
 
+  it("searches action history by Chicago year and aggregates every matching page", () => {
+    const actions = [
+      action("a1", "2027-01-01T05:30:00Z", "item-a"),
+      action("a2", "2026-12-15T12:00:00Z", "item-b"),
+      action("a3", "2027-01-01T06:30:00Z", "item-c"),
+      action("a4", "2026-12-15T12:00:00Z", "item-d", "other"),
+    ];
+    store.savePage("todo", actions, { backfillComplete: true });
+    store.savePage("todo", [actions[0]], { backfillComplete: true });
+    const result = store.searchActions(["todo"], "owner", {
+      year: 2026,
+      offset: 0,
+      limit: 1,
+    });
+    expect(result.total).to.equal(2);
+    expect(result.rows).to.have.length(1);
+    expect(result.months[11]).to.equal(2);
+    expect(result.months.reduce((sum, count) => sum + count, 0)).to.equal(2);
+  });
+
   it("backfills pages, resumes, and ignores repeated action IDs", async () => {
     const first = Array.from({ length: PAGE_SIZE }, (_, i) =>
       action(
@@ -151,6 +171,23 @@ describe("checklist metrics", () => {
       expect(response.status).to.equal(200);
       expect(response.body.count).to.equal(1);
       expect(response.body.backfillComplete).to.equal(true);
+      const actionsResponse = await new Promise<{ status: number; body: any }>(
+        (resolve, reject) => {
+          get(
+            `http://127.0.0.1:${server.address().port}/api/metrics/checklist-actions?year=2026&limit=1`,
+            (res) => {
+              let body = "";
+              res.on("data", (chunk) => (body += chunk));
+              res.on("end", () =>
+                resolve({ status: res.statusCode, body: JSON.parse(body) })
+              );
+            }
+          ).on("error", reject);
+        }
+      );
+      expect(actionsResponse.status).to.equal(200);
+      expect(actionsResponse.body.total).to.equal(1);
+      expect(actionsResponse.body.months[5]).to.equal(1);
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }

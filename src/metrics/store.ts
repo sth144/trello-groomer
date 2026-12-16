@@ -41,6 +41,19 @@ export interface MetricSummary {
   lastSync: string | null;
 }
 
+export interface MetricActionRow {
+  id: string;
+  date: string;
+  board: string;
+  memberId: string;
+  cardId: string;
+  cardName: string;
+  checklistName: string;
+  itemId: string;
+  itemName: string;
+  state: string;
+}
+
 function safeName(name: string): string {
   if (!/^[a-z0-9_-]+$/i.test(name))
     throw new Error(`Invalid board name: ${name}`);
@@ -153,6 +166,110 @@ export class MetricStore {
       result.count += ids.size;
     }
     return result;
+  }
+
+  public searchActions(
+    boards: string[],
+    memberId: string,
+    filters: {
+      year?: number;
+      from?: string;
+      to?: string;
+      board?: string;
+      state?: string;
+      q?: string;
+      offset: number;
+      limit: number;
+    }
+  ): {
+    rows: MetricActionRow[];
+    total: number;
+    boards: Record<string, number>;
+    months: number[];
+  } {
+    const rows: MetricActionRow[] = [];
+    const counts: Record<string, number> = {};
+    const months = new Array(12).fill(0);
+    const query = (filters.q || "").trim().toLowerCase();
+    const dateFormatter = new Intl.DateTimeFormat("en-US", {
+      timeZone: METRICS_TIME_ZONE,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+    for (const board of boards) {
+      if (filters.board && filters.board !== board) continue;
+      const dir = this.actionsPath(board);
+      if (!existsSync(dir)) {
+        counts[board] = 0;
+        continue;
+      }
+      const seen = new Set<string>();
+      for (const file of readdirSync(dir).filter((name) =>
+        name.endsWith(".json.gz")
+      )) {
+        const actions = JSON.parse(
+          gunzipSync(readFileSync(join(dir, file))).toString("utf8")
+        ) as MetricAction[];
+        for (const action of actions) {
+          if (seen.has(action.id)) continue;
+          seen.add(action.id);
+          if (
+            action.idMemberCreator !== memberId ||
+            action.type !== ACTION_TYPE
+          )
+            continue;
+          const parts = dateFormatter.formatToParts(new Date(action.date));
+          const year = Number(
+            parts.find((part) => part.type === "year")?.value
+          );
+          const month = Number(
+            parts.find((part) => part.type === "month")?.value
+          );
+          const day = parts.find((part) => part.type === "day")?.value;
+          const date = `${year}-${String(month).padStart(2, "0")}-${day}`;
+          const item = action.data?.checkItem;
+          const card = action.data?.card;
+          if (filters.year && year !== filters.year) continue;
+          if (filters.from && date < filters.from) continue;
+          if (filters.to && date > filters.to) continue;
+          if (filters.state && item?.state !== filters.state) continue;
+          const row: MetricActionRow = {
+            id: action.id,
+            date: action.date,
+            board,
+            memberId,
+            cardId: card?.id || "",
+            cardName: card?.name || "",
+            checklistName: action.data?.checklist?.name || "",
+            itemId: item?.id || "",
+            itemName: item?.name || "",
+            state: item?.state || "unknown",
+          };
+          if (
+            query &&
+            ![row.cardName, row.checklistName, row.itemName, row.state]
+              .join(" ")
+              .toLowerCase()
+              .includes(query)
+          )
+            continue;
+          rows.push(row);
+          if (row.state === "complete") months[month - 1]++;
+        }
+      }
+      counts[board] = rows.filter((row) => row.board === board).length;
+    }
+    rows.sort(
+      (a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id)
+    );
+    const total = rows.length;
+    return {
+      rows: rows.slice(filters.offset, filters.offset + filters.limit),
+      total,
+      boards: counts,
+      months,
+    };
   }
 
   private actionsPath(board: string): string {
